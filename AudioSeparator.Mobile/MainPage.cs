@@ -1,5 +1,7 @@
 using AudioSeparator.Mobile.Models;
 using AudioSeparator.Mobile.Services;
+using Android.Content;
+using Android.Provider;
 using Microsoft.ML.OnnxRuntime;
 
 namespace AudioSeparator.Mobile;
@@ -12,6 +14,7 @@ public sealed class MainPage : ContentPage
     private readonly Button _analyzeButton;
     private readonly Button _separateButton;
     private readonly Button _cancelButton;
+    private readonly Button _previewMixButton;
     private readonly Button _exportMixButton;
     private readonly ActivityIndicator _activityIndicator;
     private readonly ProgressBar _separationProgress;
@@ -24,6 +27,8 @@ public sealed class MainPage : ContentPage
     private readonly Dictionary<string, CheckBox> _removeSelections = new(StringComparer.Ordinal);
     private SeparationResult? _currentSeparation;
     private CancellationTokenSource? _separationCancellation;
+    private string? _currentMixPath;
+    private string _currentTrackName = "musica";
 
     public MainPage()
     {
@@ -43,12 +48,21 @@ public sealed class MainPage : ContentPage
             TextColor = Colors.Black
         };
         _separateButton.Clicked += SeparateAudioAsync;
+        _previewMixButton = new Button
+        {
+            Text = "Ouvir mixagem",
+            BackgroundColor = Color.FromArgb("#303f9f"),
+            TextColor = Colors.White,
+            IsVisible = false
+        };
+        _previewMixButton.Clicked += PreviewMixAsync;
         _exportMixButton = new Button
         {
-            Text = "Exportar mixagem WAV",
+            Text = "Exportar mixagem para Downloads",
             BackgroundColor = Color.FromArgb("#00c4cc"),
             TextColor = Colors.Black,
-            IsVisible = false
+            IsVisible = false,
+            IsEnabled = false
         };
         _exportMixButton.Clicked += ExportMixAsync;
         _cancelButton = new Button { Text = "Cancelar separação", IsVisible = false };
@@ -68,9 +82,10 @@ public sealed class MainPage : ContentPage
         });
         _resultsSection.Children.Add(new Label
         {
-            Text = "Marque Remover nas faixas que não quer ouvir. A mixagem será exportada em WAV.",
+            Text = "Marque Remover nas faixas que não quer ouvir. Gere a mixagem para ouvir; depois, exporte o WAV para Downloads.",
             TextColor = Colors.LightGray
         });
+        _resultsSection.Children.Add(_previewMixButton);
         _resultsSection.Children.Add(_exportMixButton);
         _resultsSection.Children.Add(_stemsLayout);
 
@@ -142,6 +157,7 @@ public sealed class MainPage : ContentPage
         }
 
         string? inputPath = null;
+        _currentTrackName = Path.GetFileNameWithoutExtension(selectedFile.FileName);
         _separationCancellation = new CancellationTokenSource();
         SetBusy(true);
         _statusLabel.Text = Path.GetExtension(selectedFile.FileName).Equals(".mp3", StringComparison.OrdinalIgnoreCase)
@@ -151,6 +167,7 @@ public sealed class MainPage : ContentPage
         _stemsLayout.Children.Clear();
         _removeSelections.Clear();
         _currentSeparation = null;
+        _currentMixPath = null;
         _resultsSection.IsVisible = false;
         try
         {
@@ -187,7 +204,9 @@ public sealed class MainPage : ContentPage
     private void ShowSeparatedStems(SeparationResult result)
     {
         _currentSeparation = result;
+        _currentMixPath = null;
         _resultsSection.IsVisible = true;
+        _previewMixButton.IsVisible = true;
         _exportMixButton.IsVisible = true;
         var shareAllButton = new Button { Text = "Exportar as seis faixas" };
         shareAllButton.Clicked += async (_, _) =>
@@ -212,7 +231,11 @@ public sealed class MainPage : ContentPage
             });
 
             var removeCheckBox = new CheckBox { VerticalOptions = LayoutOptions.Center };
-            removeCheckBox.CheckedChanged += (_, _) => UpdateMixExportButton();
+            removeCheckBox.CheckedChanged += (_, _) =>
+            {
+                _currentMixPath = null;
+                UpdateMixExportButton();
+            };
             _removeSelections.Add(stem.Name, removeCheckBox);
             stemCard.Children.Add(new HorizontalStackLayout
             {
@@ -251,7 +274,7 @@ public sealed class MainPage : ContentPage
         UpdateMixExportButton();
     }
 
-    private async void ExportMixAsync(object? sender, EventArgs e)
+    private async void PreviewMixAsync(object? sender, EventArgs e)
     {
         if (_currentSeparation is null)
         {
@@ -262,31 +285,126 @@ public sealed class MainPage : ContentPage
             .Where(selection => selection.Value.IsChecked)
             .Select(selection => selection.Key)
             .ToHashSet(StringComparer.Ordinal);
+        _previewMixButton.IsEnabled = false;
         _exportMixButton.IsEnabled = false;
-        _statusLabel.Text = "Criando a mixagem WAV...";
+        _stemsLayout.IsEnabled = false;
+        _statusLabel.Text = "Criando a mixagem para ouvir...";
         try
         {
-            var mixPath = await _mixService.MixAsync(_currentSeparation, excludedStems, CancellationToken.None);
-            await Share.Default.RequestAsync(new ShareFileRequest("Mixagem personalizada (um arquivo WAV)", new ShareFile(mixPath)));
-            _statusLabel.Text = "Mixagem criada em um único WAV. Escolha onde salvar ou compartilhar o arquivo.";
+            _currentMixPath = await _mixService.MixAsync(_currentSeparation, excludedStems, CancellationToken.None);
+            var playerOpened = await Launcher.Default.OpenAsync(new OpenFileRequest("Prévia da mixagem", new ReadOnlyFile(_currentMixPath)));
+            if (!playerOpened)
+            {
+                throw new InvalidOperationException("Não foi encontrado um reprodutor de áudio compatível neste aparelho.");
+            }
+            _statusLabel.Text = "Prévia aberta no reprodutor. Se estiver satisfeito, exporte a mixagem para Downloads.";
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
         {
-            _statusLabel.Text = $"Não foi possível exportar a mixagem: {ex.Message}";
+            _currentMixPath = null;
+            _statusLabel.Text = $"Não foi possível criar ou ouvir a prévia: {ex.Message}";
         }
         finally
         {
+            _stemsLayout.IsEnabled = true;
             UpdateMixExportButton();
         }
+    }
+
+    private async void ExportMixAsync(object? sender, EventArgs e)
+    {
+        if (_currentMixPath is null || !File.Exists(_currentMixPath))
+        {
+            _statusLabel.Text = "Gere e ouça a mixagem antes de exportá-la.";
+            UpdateMixExportButton();
+            return;
+        }
+
+        var outputFileName = $"{GetSafeFileName(_currentTrackName)}-editado.wav";
+        _previewMixButton.IsEnabled = false;
+        _exportMixButton.IsEnabled = false;
+        _stemsLayout.IsEnabled = false;
+        _statusLabel.Text = "Salvando a mixagem na pasta Downloads...";
+        try
+        {
+            await SaveMixToDownloadsAsync(_currentMixPath, outputFileName);
+            _statusLabel.Text = $"Mixagem salva em Downloads\\{outputFileName}";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
+        {
+            _statusLabel.Text = $"Não foi possível salvar a mixagem em Downloads: {ex.Message}";
+        }
+        finally
+        {
+            _stemsLayout.IsEnabled = true;
+            UpdateMixExportButton();
+        }
+    }
+
+    private static async Task SaveMixToDownloadsAsync(string mixPath, string outputFileName)
+    {
+        var values = new ContentValues();
+        values.Put(MediaStore.IMediaColumns.DisplayName, outputFileName);
+        values.Put(MediaStore.IMediaColumns.MimeType, "audio/wav");
+        if (!OperatingSystem.IsAndroidVersionAtLeast(29))
+        {
+            var permission = await Permissions.RequestAsync<Permissions.StorageWrite>();
+            if (permission != PermissionStatus.Granted)
+            {
+                throw new UnauthorizedAccessException("É necessária permissão de armazenamento para salvar em Downloads.");
+            }
+
+            var downloadsDirectory = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)
+                ?? throw new IOException("A pasta Downloads não está disponível.");
+            values.Put(MediaStore.IMediaColumns.Data, Path.Combine(downloadsDirectory.AbsolutePath, outputFileName));
+        }
+        else
+        {
+            values.Put(MediaStore.IMediaColumns.RelativePath, Android.OS.Environment.DirectoryDownloads);
+        }
+
+        var resolver = Android.App.Application.Context.ContentResolver
+            ?? throw new InvalidOperationException("O armazenamento Android não está disponível.");
+        var externalAudioUri = MediaStore.Audio.Media.ExternalContentUri
+            ?? throw new InvalidOperationException("A coleção de áudio do Android não está disponível.");
+        var outputUri = resolver.Insert(externalAudioUri, values)
+            ?? throw new IOException("O Android não conseguiu criar o arquivo na pasta Downloads.");
+
+        try
+        {
+            await using var input = File.OpenRead(mixPath);
+            using var output = resolver.OpenOutputStream(outputUri)
+                ?? throw new IOException("O Android não conseguiu abrir o arquivo de destino.");
+            await input.CopyToAsync(output);
+        }
+        catch
+        {
+            resolver.Delete(outputUri, null, null);
+            throw;
+        }
+    }
+
+    private static string GetSafeFileName(string name)
+    {
+        var safeName = new string(name
+            .Where(character => !char.IsControl(character) && !"\\/:*?\"<>|".Contains(character))
+            .ToArray())
+            .Trim()
+            .Trim('.');
+        return string.IsNullOrWhiteSpace(safeName) ? "musica" : safeName;
     }
 
     private void UpdateMixExportButton()
     {
         var includedStemCount = _removeSelections.Values.Count(selection => !selection.IsChecked);
-        _exportMixButton.IsEnabled = includedStemCount > 0;
-        _exportMixButton.Text = includedStemCount > 0
-            ? $"Salvar mixagem WAV ({includedStemCount} faixas, 1 arquivo)"
+        _previewMixButton.IsEnabled = includedStemCount > 0;
+        _previewMixButton.Text = includedStemCount > 0
+            ? $"Ouvir mixagem ({includedStemCount} faixas)"
             : "Mantenha ao menos uma faixa";
+        _exportMixButton.IsEnabled = includedStemCount > 0 && _currentMixPath is not null && File.Exists(_currentMixPath);
+        _exportMixButton.Text = _exportMixButton.IsEnabled
+            ? $"Exportar mixagem WAV para Downloads ({includedStemCount} faixas)"
+            : "Ouça a mixagem antes de exportar";
     }
 
     private static string GetStemDisplayName(string name) => name switch
