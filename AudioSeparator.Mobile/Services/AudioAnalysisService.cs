@@ -40,17 +40,23 @@ public sealed class AudioAnalysisService
         {
             var samples = await NormalizeWavAsync(wavPath, normalizedPath, cancellationToken);
             using var factory = WhisperFactory.FromPath(modelPath);
-            using var processor = factory.CreateBuilder().WithLanguage("pt").Build();
+            using var processor = factory.CreateBuilder()
+                .WithLanguage("pt")
+                .WithPrompt("Português brasileiro. Áudio cantado: transcreva literalmente apenas as palavras audíveis, sem completar versos ou inventar palavras.")
+                .Build();
             var lyrics = new StringBuilder();
+            var transcript = new List<TranscriptSegment>();
             await using (var stream = File.OpenRead(normalizedPath))
             {
                 await foreach (var segment in processor.ProcessAsync(stream).WithCancellation(cancellationToken))
                 {
                     lyrics.Append(segment.Text);
+                    transcript.Add(new TranscriptSegment(segment.Start, segment.End, segment.Text));
                 }
             }
 
-            return new AudioAnalysisResult(lyrics.ToString().Trim(), EstimateChords(samples));
+            var chords = EstimateChords(samples);
+            return new AudioAnalysisResult(lyrics.ToString().Trim(), chords, ChordSheetFormatter.Format(transcript, chords));
         }
         finally
         {
@@ -173,13 +179,13 @@ public sealed class AudioAnalysisService
         await stream.FlushAsync(cancellationToken);
     }
 
-    private static IReadOnlyList<string> EstimateChords(float[] samples)
+    private static IReadOnlyList<ChordEstimate> EstimateChords(float[] samples)
     {
         const int size = 4096;
         var names = new[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         var real = new double[size];
         var imaginary = new double[size];
-        var chords = new List<string>();
+        var chords = new List<ChordEstimate>();
         for (var offset = 0; offset + size <= samples.Length; offset += 16000 * 2)
         {
             Array.Clear(real);
@@ -212,7 +218,7 @@ public sealed class AudioAnalysisService
                     }
                 }
             }
-            chords.Add(bestScore >= 0.42 ? best : "?");
+            chords.Add(new ChordEstimate(TimeSpan.FromSeconds(offset / 16000d), bestScore >= 0.42 ? best : "?"));
         }
         return chords;
     }

@@ -3,6 +3,9 @@
     ViewData["Title"] = "Selecionar Faixas";
     var folder = ViewBag.Folder as string ?? "";
     var audioOriginal = ViewBag.AudioOriginal as string;
+    var cifraUrl = ViewBag.CifraUrl as string;
+    var musica = ViewBag.Musica as string;
+    var artista = ViewBag.Artista as string;
 }
 
 @if (!string.IsNullOrWhiteSpace(audioOriginal))
@@ -45,6 +48,18 @@
     <button type="submit" class="btn btn-primary">🎼 Exportar mixagem sem selecionadas</button>
 </form>
 
+@if (!string.IsNullOrWhiteSpace(cifraUrl))
+{
+    <hr class="my-4" />
+    <section class="mb-4">
+        <h3>Cifra de @musica — @artista</h3>
+        <p>A cifra é exibida pelo site oficial do Cifra Club. Use as opções oferecidas por ele para salvar ou baixar.</p>
+        <a class="btn btn-info mb-3" href="@cifraUrl" target="_blank" rel="noopener noreferrer">Abrir cifra e opções de download no Cifra Club</a>
+        <iframe src="@cifraUrl" title="Cifra de @musica no Cifra Club" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" style="width:100%; min-height:650px; border:1px solid #444; border-radius:8px; background:#fff"></iframe>
+    </section>
+}
+
 <hr class="my-4" />
 
+<a asp-action="AudioEditor" class="btn btn-secondary me-2">Editar áudio e montar repertório</a>
 <a asp-action="GerarCifra" class="btn btn-info">Gerar letra e acordes a partir de um áudio</a>

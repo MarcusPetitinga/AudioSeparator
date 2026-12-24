@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using AudioSeparatorApp.Services;
+using AudioSeparatorApp.Models;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -32,7 +33,8 @@ namespace AudioSeparatorApp.Controllers
         public IActionResult GerarCifra() => View();
 
         [HttpPost]
-        [RequestSizeLimit(500_000_000)]
+        [RequestSizeLimit(2_000_000_000)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 2_000_000_000)]
         public async Task<IActionResult> GerarCifra(IFormFile file)
         {
             var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -148,6 +150,7 @@ namespace AudioSeparatorApp.Controllers
                 ViewBag.AudioOriginal = originalName;
                 ViewBag.Musica = musica;
                 ViewBag.Artista = artista;
+                ViewBag.CifraUrl = BuildCifraClubUrl(musica, artista);
                 return View("SelectTracks", GetTrackNames(outputPath));
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
@@ -186,13 +189,112 @@ namespace AudioSeparatorApp.Controllers
                 && Directory.Exists(fullPath) ? fullPath : null;
         }
 
+        [HttpGet]
+        public IActionResult AudioEditor() => View(new AudioEditorPageModel());
+
+        [HttpPost]
+        [RequestSizeLimit(2_000_000_000)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 2_000_000_000)]
+        public async Task<IActionResult> AudioEditor(AudioEditorPageModel model)
+        {
+            ViewBag.Segments = model.Segments;
+            if (model.Segments.Count is < 1 or > 30)
+            {
+                TempData["Error"] = "Adicione de 1 a 30 trechos para montar o repertório.";
+                return View(model);
+            }
+
+            var tempDirectory = Path.Combine(Path.GetTempPath(), "AudioSeparatorApp", "editor", Guid.NewGuid().ToString("N"));
+            var outputId = Guid.NewGuid().ToString("N");
+            var outputDirectory = Path.Combine(_env.WebRootPath, "outputs", "edited", outputId);
+            Directory.CreateDirectory(tempDirectory);
+            var inputPaths = new List<string>();
+            var startTimes = new List<TimeSpan>();
+            var endTimes = new List<TimeSpan>();
+            try
+            {
+                var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
+                foreach (var (segment, index) in model.Segments.Select((segment, index) => (segment, index)))
+                {
+                    if (segment.File is null || segment.File.Length == 0)
+                    {
+                        throw new InvalidOperationException($"Selecione um arquivo para o trecho {index + 1}.");
+                    }
+                    var extension = Path.GetExtension(Path.GetFileName(segment.File.FileName));
+                    if (!supportedExtensions.Contains(extension))
+                    {
+                        throw new InvalidOperationException($"O formato do trecho {index + 1} não é suportado.");
+                    }
+                    if (!TryParseEditorTime(segment.StartTime, out var start) || !TryParseEditorTime(segment.EndTime, out var end))
+                    {
+                        throw new InvalidOperationException($"Informe início e fim do trecho {index + 1} no formato HH:MM:SS.");
+                    }
+                    if (start < TimeSpan.Zero || end <= start || end > TimeSpan.FromHours(2))
+                    {
+                        throw new InvalidOperationException($"Os tempos do trecho {index + 1} são inválidos ou ultrapassam 2 horas.");
+                    }
+
+                    var inputPath = Path.Combine(tempDirectory, $"segment-{index:D2}{extension}");
+                    await using (var stream = new FileStream(inputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        await segment.File.CopyToAsync(stream, HttpContext.RequestAborted);
+                    }
+                    inputPaths.Add(inputPath);
+                    startTimes.Add(start);
+                    endTimes.Add(end);
+                }
+
+                await _audioService.BuildRepertoireAsync(inputPaths, startTimes, endTimes, Path.Combine(outputDirectory, "repertorio.mp3"));
+                ViewBag.ResultUrl = $"/outputs/edited/{outputId}/repertorio.mp3";
+                ViewBag.ResultId = outputId;
+                return View(model);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
+            {
+                if (Directory.Exists(outputDirectory))
+                {
+                    Directory.Delete(outputDirectory, recursive: true);
+                }
+                TempData["Error"] = $"Não foi possível montar o repertório: {ex.Message}";
+                return View(model);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDirectory))
+                {
+                    Directory.Delete(tempDirectory, recursive: true);
+                }
+            }
+        }
+
+        [HttpGet]
+        public IActionResult DownloadEdited(string id)
+        {
+            if (!Guid.TryParseExact(id, "N", out _))
+            {
+                return BadRequest();
+            }
+            var editedRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited"));
+            var filePath = Path.GetFullPath(Path.Combine(editedRoot, id, "repertorio.mp3"));
+            if (!filePath.StartsWith(editedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(filePath))
+            {
+                return NotFound();
+            }
+            return PhysicalFile(filePath, "audio/mpeg", "repertorio.mp3");
+        }
+
+        private static bool TryParseEditorTime(string value, out TimeSpan result) =>
+            TimeSpan.TryParseExact(value, [@"h\:mm\:ss", @"hh\:mm\:ss"], CultureInfo.InvariantCulture, out result);
+
         // GET: /Audio/Upload
         [HttpGet]
         public IActionResult Upload() => View();
 
         // POST: /Audio/Upload
         [HttpPost]
-        [RequestSizeLimit(500_000_000)]
+        [RequestSizeLimit(2_000_000_000)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 2_000_000_000)]
         public async Task<IActionResult> Upload(IFormFile file)
         {
             if (file == null || file.Length == 0)
@@ -318,6 +420,15 @@ namespace AudioSeparatorApp.Controllers
             }
 
             return PhysicalFile(filePath, "application/octet-stream", fileName);
+        }
+
+        private string? BuildCifraClubUrl(string musica, string artista)
+        {
+            var artistSlug = GerarSlug(artista);
+            var songSlug = GerarSlug(musica);
+            return string.IsNullOrEmpty(artistSlug) || string.IsNullOrEmpty(songSlug)
+                ? null
+                : $"https://www.cifraclub.com.br/{artistSlug}/{songSlug}/";
         }
 
         // Método utilitário para gerar slug

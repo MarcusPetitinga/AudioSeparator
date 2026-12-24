@@ -21,6 +21,10 @@ public sealed class MainPage : ContentPage
     private readonly Label _statusLabel;
     private readonly Label _lyricsLabel;
     private readonly Label _chordsLabel;
+    private readonly Editor _chordSheetEditor;
+    private readonly Button _shareChordSheetButton;
+    private readonly Entry _cifraSongEntry;
+    private readonly Entry _cifraArtistEntry;
     private readonly VerticalStackLayout _stemsLayout;
     private readonly VerticalStackLayout _resultsSection;
     private readonly VerticalStackLayout _analysisResults;
@@ -72,6 +76,11 @@ public sealed class MainPage : ContentPage
         _statusLabel = new Label { TextColor = Colors.White };
         _lyricsLabel = new Label { TextColor = Colors.White, LineBreakMode = LineBreakMode.WordWrap };
         _chordsLabel = new Label { TextColor = Colors.White, LineBreakMode = LineBreakMode.WordWrap };
+        _chordSheetEditor = new Editor { TextColor = Colors.White, BackgroundColor = Color.FromArgb("#1e1e1e"), AutoSize = EditorAutoSizeOption.TextChanges, MinimumHeightRequest = 180 };
+        _shareChordSheetButton = new Button { Text = "Compartilhar/salvar cifra editada" };
+        _shareChordSheetButton.Clicked += ShareChordSheetAsync;
+        _cifraSongEntry = new Entry { Placeholder = "Nome da música", TextColor = Colors.White };
+        _cifraArtistEntry = new Entry { Placeholder = "Artista", TextColor = Colors.White };
         _stemsLayout = new VerticalStackLayout { Spacing = 12 };
         _resultsSection = new VerticalStackLayout { Spacing = 12, IsVisible = false };
         _resultsSection.Children.Add(new Label
@@ -94,6 +103,10 @@ public sealed class MainPage : ContentPage
         _analysisResults.Children.Add(_lyricsLabel);
         _analysisResults.Children.Add(new Label { Text = "Acordes estimados (aprox. a cada 2 segundos)", FontSize = 20, TextColor = Color.FromArgb("#00c4cc") });
         _analysisResults.Children.Add(_chordsLabel);
+        _analysisResults.Children.Add(new Label { Text = "Cifra automática para revisar e editar", FontSize = 20, TextColor = Color.FromArgb("#00c4cc") });
+        _analysisResults.Children.Add(new Label { Text = "O reconhecimento de voz pode errar palavras cantadas. Revise o texto; a cifra oficial está disponível no Cifra Club.", TextColor = Colors.LightGray });
+        _analysisResults.Children.Add(_chordSheetEditor);
+        _analysisResults.Children.Add(_shareChordSheetButton);
 
         Content = new ScrollView
         {
@@ -121,7 +134,7 @@ public sealed class MainPage : ContentPage
                     new Label { Text = "1. Separar e mixar faixas", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
                     new Label
                     {
-                        Text = "MP3 é convertido automaticamente. Também aceita WAV PCM. Áudios de até 10 minutos.",
+                        Text = "MP3 é convertido automaticamente. Também aceita WAV PCM. Áudios de até 2 horas; a separação pode demorar e exige espaço livre no aparelho.",
                         TextColor = Colors.LightGray
                     },
                     _separateButton,
@@ -138,7 +151,16 @@ public sealed class MainPage : ContentPage
                         TextColor = Colors.LightGray
                     },
                     _analyzeButton,
-                    _analysisResults
+                    _analysisResults,
+                    new BoxView { HeightRequest = 1, Color = Color.FromArgb("#444444") },
+                    new Label { Text = "3. Cifra oficial no Cifra Club", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
+                    _cifraSongEntry,
+                    _cifraArtistEntry,
+                    new Button { Text = "Abrir cifra e opções de download", Command = new Command(OpenCifraClub) },
+                    new BoxView { HeightRequest = 1, Color = Color.FromArgb("#444444") },
+                    new Label { Text = "4. Cortar áudio e montar repertório", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
+                    new Label { Text = "Escolha trechos de MP3/WAV, ajuste início e fim e junte-os em um único arquivo.", TextColor = Colors.LightGray },
+                    new Button { Text = "Abrir editor de áudio", Command = new Command(async () => await Navigation.PushAsync(new AudioEditorPage())) }
                 }
             }
         };
@@ -422,6 +444,30 @@ public sealed class MainPage : ContentPage
             : "Ouça a mixagem antes de exportar";
     }
 
+    private async void ShareChordSheetAsync(object? sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_chordSheetEditor.Text))
+        {
+            await DisplayAlertAsync("Cifra vazia", "Analise um áudio e confira a cifra antes de salvar.", "OK");
+            return;
+        }
+        var path = Path.Combine(FileSystem.CacheDirectory, $"cifra-editada-{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(path, _chordSheetEditor.Text, System.Text.Encoding.UTF8);
+        await Share.Default.RequestAsync(new ShareFileRequest("Cifra editada", new ShareFile(path)));
+    }
+
+    private async void OpenCifraClub()
+    {
+        var song = _cifraSongEntry.Text?.Trim();
+        var artist = _cifraArtistEntry.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(song) || string.IsNullOrWhiteSpace(artist))
+        {
+            await DisplayAlertAsync("Informe a música", "Preencha o nome da música e do artista para buscar a cifra.", "OK");
+            return;
+        }
+        await Navigation.PushAsync(new CifraClubPage(song, artist));
+    }
+
     private static string GetStemDisplayName(string name) => name switch
     {
         "drums" => "Bateria",
@@ -473,7 +519,8 @@ public sealed class MainPage : ContentPage
             _lyricsLabel.Text = string.IsNullOrWhiteSpace(result.Lyrics) ? "Não foi possível reconhecer palavras neste áudio." : result.Lyrics;
             _chordsLabel.Text = result.Chords.Count == 0
                 ? "Nenhum acorde pôde ser estimado."
-                : string.Join(Environment.NewLine, result.Chords.Select((chord, index) => $"{TimeSpan.FromSeconds(index * 2):mm\\:ss}  {chord}"));
+                : string.Join(Environment.NewLine, result.Chords.Select(chord => $"{chord.Time:mm\\:ss}  {chord.Chord}"));
+            _chordSheetEditor.Text = result.ChordSheet;
             _analysisResults.IsVisible = true;
             _statusLabel.Text = "Análise concluída localmente.";
         }

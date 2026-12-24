@@ -1,0 +1,122 @@
+@using AudioSeparatorApp.Models
+@{
+    ViewData["Title"] = "Editor de áudio";
+    var resultUrl = ViewBag.ResultUrl as string;
+    var resultId = ViewBag.ResultId as string;
+    var segments = ViewBag.Segments as List<AudioEditSegmentInput> ?? new List<AudioEditSegmentInput>();
+}
+
+<h2 class="mb-3">Editor de áudio e repertório</h2>
+<p>Adicione gravações ou músicas, defina o início e o fim de cada trecho e organize-os na ordem desejada. O resultado é um único MP3. O processamento local aceita até 2 horas por áudio.</p>
+
+<form asp-action="AudioEditor" method="post" enctype="multipart/form-data" id="audioEditorForm">
+    <div id="segments" class="d-grid gap-3">
+        @for (var index = 0; index < Math.Max(segments.Count, 1); index++)
+        {
+            var segment = index < segments.Count ? segments[index] : new AudioEditSegmentInput();
+            <div class="card bg-dark border-secondary segment-card p-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h3 class="h5 mb-0">Trecho @(index + 1)</h3>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-light move-up" aria-label="Mover trecho para cima">↑</button>
+                        <button type="button" class="btn btn-outline-light move-down" aria-label="Mover trecho para baixo">↓</button>
+                        <button type="button" class="btn btn-outline-danger remove-segment">Remover trecho</button>
+                    </div>
+                </div>
+                <label class="form-label">Arquivo de áudio</label>
+                <input type="file" name="Segments[@index].File" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" @(index == 0 ? "required" : null) />
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label">Cortar a partir de (HH:MM:SS)</label>
+                        <input type="text" name="Segments[@index].StartTime" value="@segment.StartTime" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Cortar até (HH:MM:SS)</label>
+                        <input type="text" name="Segments[@index].EndTime" value="@segment.EndTime" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control end-time" required />
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+    <button type="button" id="addSegment" class="btn btn-secondary mt-3">Adicionar outro trecho</button>
+    <button type="submit" class="btn btn-primary mt-3 w-100">Cortar e montar repertório</button>
+</form>
+
+@if (!string.IsNullOrWhiteSpace(resultUrl) && !string.IsNullOrWhiteSpace(resultId))
+{
+    <section class="mt-4">
+        <h3>Repertório pronto</h3>
+        <audio controls preload="metadata" class="w-100"><source src="@resultUrl" type="audio/mpeg" /></audio>
+        <a class="btn btn-success mt-2" href="@Url.Action("DownloadEdited", "Audio", new { id = resultId })">Baixar repertorio.mp3</a>
+    </section>
+}
+
+<template id="segmentTemplate">
+    <div class="card bg-dark border-secondary segment-card p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h3 class="h5 mb-0"></h3>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-outline-light move-up" aria-label="Mover trecho para cima">↑</button>
+                <button type="button" class="btn btn-outline-light move-down" aria-label="Mover trecho para baixo">↓</button>
+                <button type="button" class="btn btn-outline-danger remove-segment">Remover trecho</button>
+            </div>
+        </div>
+        <label class="form-label">Arquivo de áudio</label>
+        <input type="file" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" required />
+        <div class="row g-2">
+            <div class="col-6"><label class="form-label">Cortar a partir de (HH:MM:SS)</label><input type="text" value="00:00:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required /></div>
+            <div class="col-6"><label class="form-label">Cortar até (HH:MM:SS)</label><input type="text" value="00:05:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control end-time" required /></div>
+        </div>
+    </div>
+</template>
+
+@section Scripts {
+    <script>
+        const segments = document.getElementById('segments');
+        const template = document.getElementById('segmentTemplate');
+        function renumberSegments() {
+            [...segments.querySelectorAll('.segment-card')].forEach((card, index, cards) => {
+                card.querySelector('h3').textContent = `Trecho ${index + 1}`;
+                card.querySelector('input[type="file"]').name = `Segments[${index}].File`;
+                card.querySelector('.start-time, input[name$="StartTime"]').name = `Segments[${index}].StartTime`;
+                card.querySelector('.end-time, input[name$="EndTime"]').name = `Segments[${index}].EndTime`;
+                card.querySelector('.remove-segment').disabled = cards.length === 1;
+                card.querySelector('.move-up').disabled = index === 0;
+                card.querySelector('.move-down').disabled = index === cards.length - 1;
+            });
+        }
+        document.getElementById('addSegment').addEventListener('click', () => {
+            const card = template.content.firstElementChild.cloneNode(true);
+            segments.appendChild(card);
+            renumberSegments();
+        });
+        segments.addEventListener('change', event => {
+            if (event.target.matches('input[type="file"]') && event.target.files.length) {
+                const card = event.target.closest('.segment-card');
+                const audio = new Audio();
+                const url = URL.createObjectURL(event.target.files[0]);
+                audio.onloadedmetadata = () => {
+                    const seconds = Math.floor(audio.duration);
+                    const hours = String(Math.floor(seconds / 3600)).padStart(2, '0');
+                    const minutes = String(Math.floor(seconds % 3600 / 60)).padStart(2, '0');
+                    const remainder = String(seconds % 60).padStart(2, '0');
+                    card.querySelector('.end-time').value = `${hours}:${minutes}:${remainder}`;
+                    URL.revokeObjectURL(url);
+                };
+                audio.src = url;
+            }
+        });
+        segments.addEventListener('click', event => {
+            const card = event.target.closest('.segment-card');
+            if (event.target.closest('.remove-segment')) {
+                card.remove();
+            } else if (event.target.closest('.move-up') && card.previousElementSibling) {
+                segments.insertBefore(card, card.previousElementSibling);
+            } else if (event.target.closest('.move-down') && card.nextElementSibling) {
+                segments.insertBefore(card.nextElementSibling, card);
+            }
+            renumberSegments();
+        });
+        renumberSegments();
+    </script>
+}

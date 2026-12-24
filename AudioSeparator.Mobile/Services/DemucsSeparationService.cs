@@ -35,9 +35,9 @@ public sealed class DemucsSeparationService
 
         using var audio = PcmWavReader.Open(inputPath);
         var totalSamples = (int)Math.Round(audio.FrameCount * (double)SampleRate / audio.SampleRate);
-        if (totalSamples <= 0 || totalSamples > SampleRate * 10 * 60)
+        if (totalSamples <= 0 || totalSamples > SampleRate * 120 * 60)
         {
-            throw new InvalidDataException("A separação aceita áudio com duração entre 1 amostra e 10 minutos.");
+            throw new InvalidDataException("A separação aceita áudio com duração entre 1 amostra e 2 horas.");
         }
 
         var modelPath = GetModelPath(cancellationToken);

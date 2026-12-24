@@ -6,7 +6,7 @@ namespace AudioSeparatorApp.Services;
 
 public sealed record ChordEstimate(TimeSpan Time, string Chord);
 
-public sealed record AudioAnalysisResult(string Lyrics, IReadOnlyList<ChordEstimate> Chords);
+public sealed record AudioAnalysisResult(string Lyrics, IReadOnlyList<ChordEstimate> Chords, string ChordSheet);
 
 public sealed class AudioAnalysisService
 {
@@ -45,17 +45,23 @@ public sealed class AudioAnalysisService
             }
 
             using var factory = WhisperFactory.FromPath(_modelPath);
-            using var processor = factory.CreateBuilder().WithLanguage("pt").Build();
+            using var processor = factory.CreateBuilder()
+                .WithLanguage("pt")
+                .WithPrompt("Português brasileiro. Áudio cantado: transcreva literalmente apenas as palavras audíveis, sem completar versos ou inventar palavras.")
+                .Build();
             var lyrics = new StringBuilder();
+            var transcript = new List<TranscriptSegment>();
             await using (var stream = File.OpenRead(normalizedPath))
             {
                 await foreach (var segment in processor.ProcessAsync(stream).WithCancellation(cancellationToken))
                 {
                     lyrics.Append(segment.Text);
+                    transcript.Add(new TranscriptSegment(segment.Start, segment.End, segment.Text));
                 }
             }
 
-            return new AudioAnalysisResult(lyrics.ToString().Trim(), EstimateChords(samples));
+            var chords = EstimateChords(samples);
+            return new AudioAnalysisResult(lyrics.ToString().Trim(), chords, ChordSheetFormatter.Format(transcript, chords));
         }
         finally
         {

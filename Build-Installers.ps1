@@ -114,7 +114,7 @@ try {
     $quote = [char]34
     $uninstallString = 'cmd.exe /c ' + $quote + $quote + $uninstaller + $quote + $quote
     New-ItemProperty -Path $key -Name DisplayName -Value 'Separador de Audio' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $key -Name DisplayVersion -Value '1.0' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $key -Name DisplayVersion -Value '1.1.1' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name Publisher -Value 'AudioSeparatorApp' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name InstallLocation -Value $install -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name DisplayIcon -Value $exe -PropertyType String -Force | Out-Null

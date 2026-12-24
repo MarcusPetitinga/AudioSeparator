@@ -72,8 +72,9 @@
             <hr />
         </header>
         <nav class="mb-4 d-flex flex-wrap justify-content-center gap-2" aria-label="Funções principais">
-            <a asp-controller="Audio" asp-action="GerarCifra" class="btn btn-info">Gerar letra e acordes pelo áudio</a>
+            <a asp-controller="Audio" asp-action="BuscarMusica" class="btn btn-info">Buscar música e cifra</a>
             <a asp-controller="Audio" asp-action="Upload" class="btn btn-secondary">Separar faixas</a>
+            <a asp-controller="Audio" asp-action="AudioEditor" class="btn btn-secondary">Editar e montar repertório</a>
         </nav>
 
         @if (TempData["Error"] is string error)

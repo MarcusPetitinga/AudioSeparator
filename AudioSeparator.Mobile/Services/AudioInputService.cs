@@ -99,7 +99,7 @@ public static class AudioInputService
         var bufferInfo = new MediaCodec.BufferInfo();
         var inputEnded = false;
         var outputEnded = false;
-        var dataLength = 0;
+        long dataLength = 0;
         while (!outputEnded)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -146,10 +146,10 @@ public static class AudioInputService
                     {
                         throw new InvalidDataException("O MP3 foi decodificado em um formato PCM incompleto.");
                     }
-                    var maximumDataLength = (long)sampleRate * channels * sizeof(short) * 60 * 10;
-                    if (dataLength + (long)pcm.Length > maximumDataLength)
+                    var maximumDataLength = (long)sampleRate * channels * sizeof(short) * 60 * 120;
+                    if (dataLength + pcm.Length > maximumDataLength || dataLength + pcm.Length > uint.MaxValue - 36L)
                     {
-                        throw new InvalidDataException("O aplicativo aceita áudios com duração máxima de 10 minutos.");
+                        throw new InvalidDataException("O aplicativo aceita MP3 de até 2 horas que caibam em um WAV padrão.");
                     }
                     outputStream.Write(pcm);
                     dataLength = checked(dataLength + pcm.Length);
@@ -178,10 +178,10 @@ public static class AudioInputService
         }
     }
 
-    private static void WriteWaveHeader(BinaryWriter writer, int sampleRate, int channels, int dataLength)
+    private static void WriteWaveHeader(BinaryWriter writer, int sampleRate, int channels, long dataLength)
     {
         writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-        writer.Write(checked(36 + dataLength));
+        writer.Write(checked((uint)(36 + dataLength)));
         writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
         writer.Write(16);
         writer.Write((ushort)1);
@@ -191,6 +191,6 @@ public static class AudioInputService
         writer.Write((ushort)(channels * sizeof(short)));
         writer.Write((ushort)16);
         writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
-        writer.Write(dataLength);
+        writer.Write(checked((uint)dataLength));
     }
 }

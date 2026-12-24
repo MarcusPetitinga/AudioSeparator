@@ -2,5 +2,5 @@ namespace AudioSeparator.Mobile;
 
 public sealed class App : Application
 {
-    protected override Window CreateWindow(IActivationState? activationState) => new(new MainPage());
+    protected override Window CreateWindow(IActivationState? activationState) => new(new NavigationPage(new MainPage()));
 }

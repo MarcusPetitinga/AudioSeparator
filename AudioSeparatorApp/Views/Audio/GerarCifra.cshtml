@@ -4,11 +4,11 @@
 }
 
 <h2 class="mb-3">Gerar letra e acordes pelo áudio</h2>
-<p>O áudio é analisado localmente neste computador. A transcrição e os acordes são estimativas automáticas; músicas cantadas podem precisar de revisão.</p>
+<p>O áudio é analisado localmente. O reconhecimento está configurado para português brasileiro e para transcrever palavras cantadas, mas nenhum modelo automático garante a letra exata. Revise e edite a cifra antes de salvar; para a cifra oficial, use o Cifra Club.</p>
 
 <form asp-action="GerarCifra" asp-controller="Audio" method="post" enctype="multipart/form-data" class="mb-4">
     <div class="mb-3">
-        <label for="audioFile" class="form-label">Selecione uma música (até 500 MB; máximo de 30 minutos):</label>
+        <label for="audioFile" class="form-label">Selecione uma música (até 2 GB; máximo de 30 minutos para análise):</label>
         <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" required />
     </div>
     <button type="submit" class="btn btn-primary">Analisar áudio e gerar letra e acordes</button>
@@ -22,8 +22,14 @@
             <h3>Letra reconhecida</h3>
             <pre class="p-3 rounded" style="white-space: pre-wrap; background: #1e1e1e; color: #f1f1f1; min-height: 12rem;">@(string.IsNullOrWhiteSpace(Model.Lyrics) ? "Não foi possível reconhecer palavras neste áudio." : Model.Lyrics)</pre>
         </section>
+        <section class="col-12">
+            <h3>Cifra automática — acordes posicionados sobre a letra</h3>
+            <label for="chordSheet" class="form-label">Revise as palavras e os acordes. Você pode editar o texto antes de baixar.</label>
+            <textarea id="chordSheet" class="form-control" rows="18" spellcheck="true" style="font-family: Consolas, monospace; white-space: pre; overflow-x: auto;">@Model.ChordSheet</textarea>
+            <button type="button" id="downloadChordSheet" class="btn btn-success mt-2">Baixar cifra editada (.txt)</button>
+        </section>
         <section class="col-12 col-lg-5">
-            <h3>Acordes estimados</h3>
+            <h3>Acordes estimados (aproximadamente a cada 2 segundos)</h3>
             @if (Model.Chords.Count == 0)
             {
                 <p>Nenhum acorde pôde ser estimado.</p>
@@ -41,4 +47,19 @@
             }
         </section>
     </div>
+}
+
+@section Scripts {
+    <script>
+        document.getElementById('downloadChordSheet')?.addEventListener('click', () => {
+            const text = document.getElementById('chordSheet').value;
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'cifra-editada.txt';
+            link.click();
+            URL.revokeObjectURL(url);
+        });
+    </script>
 }

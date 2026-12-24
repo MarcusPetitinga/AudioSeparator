@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Globalization;
 
 namespace AudioSeparatorApp.Services
 {
@@ -35,14 +36,25 @@ namespace AudioSeparatorApp.Services
             startInfo.ArgumentList.Add(scriptPath);
             startInfo.ArgumentList.Add(inputPath);
             startInfo.ArgumentList.Add(outputDir);
-            await RunProcessAsync(startInfo, "A separação de faixas falhou.");
-
-            if (!Directory.EnumerateFiles(outputDir, "*.wav").Any())
+            try
             {
-                throw new InvalidOperationException("O Demucs terminou sem gerar faixas WAV.");
-            }
+                await RunProcessAsync(startInfo, "A separação de faixas falhou.");
 
-            return outputDir;
+                if (!Directory.EnumerateFiles(outputDir, "*.wav").Any())
+                {
+                    throw new InvalidOperationException("O Demucs terminou sem gerar faixas WAV.");
+                }
+
+                return outputDir;
+            }
+            catch
+            {
+                if (Directory.Exists(outputDir))
+                {
+                    Directory.Delete(outputDir, recursive: true);
+                }
+                throw;
+            }
         }
 
         public async Task<string> ConvertToMp3Async(string inputPath)
@@ -60,6 +72,60 @@ namespace AudioSeparatorApp.Services
             startInfo.ArgumentList.Add(outputPath);
             await RunProcessAsync(startInfo, "A conversão para MP3 falhou.");
             return outputPath;
+        }
+
+        public async Task BuildRepertoireAsync(
+            IReadOnlyList<string> inputPaths,
+            IReadOnlyList<TimeSpan> startTimes,
+            IReadOnlyList<TimeSpan> endTimes,
+            string outputPath)
+        {
+            if (inputPaths.Count == 0 || inputPaths.Count != startTimes.Count || inputPaths.Count != endTimes.Count)
+            {
+                throw new InvalidOperationException("Adicione pelo menos um trecho de áudio válido.");
+            }
+
+            var totalDuration = TimeSpan.Zero;
+            for (var index = 0; index < inputPaths.Count; index++)
+            {
+                if (!File.Exists(inputPaths[index]) || startTimes[index] < TimeSpan.Zero || endTimes[index] <= startTimes[index])
+                {
+                    throw new InvalidOperationException("Confira os arquivos e os tempos de início/fim dos trechos.");
+                }
+
+                totalDuration += endTimes[index] - startTimes[index];
+            }
+            if (totalDuration > TimeSpan.FromHours(2))
+            {
+                throw new InvalidOperationException("A duração total do repertório não pode ultrapassar 2 horas.");
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+            var filterParts = new List<string>();
+            var startInfo = CreateProcessStartInfo(GetFfmpegExecutable());
+            startInfo.ArgumentList.Add("-y");
+            for (var index = 0; index < inputPaths.Count; index++)
+            {
+                startInfo.ArgumentList.Add("-ss");
+                startInfo.ArgumentList.Add(startTimes[index].TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+                startInfo.ArgumentList.Add("-t");
+                startInfo.ArgumentList.Add((endTimes[index] - startTimes[index]).TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+                startInfo.ArgumentList.Add("-i");
+                startInfo.ArgumentList.Add(inputPaths[index]);
+                filterParts.Add($"[{index}:a]asetpts=PTS-STARTPTS[a{index}]");
+            }
+
+            filterParts.Add($"{string.Concat(Enumerable.Range(0, inputPaths.Count).Select(index => $"[a{index}]"))}concat=n={inputPaths.Count}:v=0:a=1[repertoire]");
+            startInfo.ArgumentList.Add("-filter_complex");
+            startInfo.ArgumentList.Add(string.Join(";", filterParts));
+            startInfo.ArgumentList.Add("-map");
+            startInfo.ArgumentList.Add("[repertoire]");
+            startInfo.ArgumentList.Add("-codec:a");
+            startInfo.ArgumentList.Add("libmp3lame");
+            startInfo.ArgumentList.Add("-qscale:a");
+            startInfo.ArgumentList.Add("2");
+            startInfo.ArgumentList.Add(outputPath);
+            await RunProcessAsync(startInfo, "Não foi possível montar o repertório de áudio.");
         }
 
         public async Task<string> MixTracksAsync(string inputDir, List<string> tracksToRemove)

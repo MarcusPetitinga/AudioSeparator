@@ -9,8 +9,8 @@
 	<Nullable>enable</Nullable>
 	<ApplicationTitle>Separador de Áudio</ApplicationTitle>
 	<ApplicationId>br.com.audioseparator.mobile</ApplicationId>
-	<ApplicationDisplayVersion>1.0.9</ApplicationDisplayVersion>
-	<ApplicationVersion>10</ApplicationVersion>
+	<ApplicationDisplayVersion>1.1.1</ApplicationDisplayVersion>
+	<ApplicationVersion>12</ApplicationVersion>
 	<AndroidPackageFormat>apk</AndroidPackageFormat>
 	<AndroidMinSdkVersion>26</AndroidMinSdkVersion>
 	<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
