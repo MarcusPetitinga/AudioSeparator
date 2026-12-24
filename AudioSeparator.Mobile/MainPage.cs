@@ -329,10 +329,12 @@ public sealed class MainPage : ContentPage
         {
             await SaveMixToDownloadsAsync(_currentMixPath, outputFileName);
             _statusLabel.Text = $"Mixagem salva em Downloads\\{outputFileName}";
+            await DisplayAlertAsync("Exportação concluída", $"Arquivo salvo na pasta Downloads:\n{outputFileName}", "OK");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
         {
             _statusLabel.Text = $"Não foi possível salvar a mixagem em Downloads: {ex.Message}";
+            await DisplayAlertAsync("Falha na exportação", ex.Message, "OK");
         }
         finally
         {
@@ -343,9 +345,6 @@ public sealed class MainPage : ContentPage
 
     private static async Task SaveMixToDownloadsAsync(string mixPath, string outputFileName)
     {
-        var values = new ContentValues();
-        values.Put(MediaStore.IMediaColumns.DisplayName, outputFileName);
-        values.Put(MediaStore.IMediaColumns.MimeType, "audio/wav");
         if (!OperatingSystem.IsAndroidVersionAtLeast(29))
         {
             var permission = await Permissions.RequestAsync<Permissions.StorageWrite>();
@@ -356,26 +355,42 @@ public sealed class MainPage : ContentPage
 
             var downloadsDirectory = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)
                 ?? throw new IOException("A pasta Downloads não está disponível.");
-            values.Put(MediaStore.IMediaColumns.Data, Path.Combine(downloadsDirectory.AbsolutePath, outputFileName));
-        }
-        else
-        {
-            values.Put(MediaStore.IMediaColumns.RelativePath, Android.OS.Environment.DirectoryDownloads);
+            Directory.CreateDirectory(downloadsDirectory.AbsolutePath);
+            var legacyOutputPath = Path.Combine(downloadsDirectory.AbsolutePath, outputFileName);
+            await using var legacyInput = File.OpenRead(mixPath);
+            await using var legacyOutput = File.Create(legacyOutputPath);
+            await legacyInput.CopyToAsync(legacyOutput);
+            return;
         }
 
         var resolver = Android.App.Application.Context.ContentResolver
             ?? throw new InvalidOperationException("O armazenamento Android não está disponível.");
-        var externalAudioUri = MediaStore.Audio.Media.ExternalContentUri
-            ?? throw new InvalidOperationException("A coleção de áudio do Android não está disponível.");
-        var outputUri = resolver.Insert(externalAudioUri, values)
+        var downloadsUri = MediaStore.Downloads.ExternalContentUri
+            ?? throw new InvalidOperationException("A pasta Downloads do Android não está disponível.");
+        var values = new ContentValues();
+        values.Put(MediaStore.IMediaColumns.DisplayName, outputFileName);
+        values.Put(MediaStore.IMediaColumns.MimeType, "audio/wav");
+        values.Put(MediaStore.IMediaColumns.RelativePath, Android.OS.Environment.DirectoryDownloads);
+        values.Put(MediaStore.IMediaColumns.IsPending, 1);
+
+        var outputUri = resolver.Insert(downloadsUri, values)
             ?? throw new IOException("O Android não conseguiu criar o arquivo na pasta Downloads.");
 
         try
         {
-            await using var input = File.OpenRead(mixPath);
-            using var output = resolver.OpenOutputStream(outputUri)
-                ?? throw new IOException("O Android não conseguiu abrir o arquivo de destino.");
-            await input.CopyToAsync(output);
+            await using (var input = File.OpenRead(mixPath))
+            using (var output = resolver.OpenOutputStream(outputUri)
+                ?? throw new IOException("O Android não conseguiu abrir o arquivo de destino."))
+            {
+                await input.CopyToAsync(output);
+            }
+
+            var completedValues = new ContentValues();
+            completedValues.Put(MediaStore.IMediaColumns.IsPending, 0);
+            if (resolver.Update(outputUri, completedValues, null, null) == 0)
+            {
+                throw new IOException("O arquivo foi copiado, mas o Android não confirmou a gravação em Downloads.");
+            }
         }
         catch
         {

@@ -9,8 +9,8 @@
 	<Nullable>enable</Nullable>
 	<ApplicationTitle>Separador de Áudio</ApplicationTitle>
 	<ApplicationId>br.com.audioseparator.mobile</ApplicationId>
-	<ApplicationDisplayVersion>1.0.6</ApplicationDisplayVersion>
-	<ApplicationVersion>7</ApplicationVersion>
+	<ApplicationDisplayVersion>1.0.9</ApplicationDisplayVersion>
+	<ApplicationVersion>10</ApplicationVersion>
 	<AndroidPackageFormat>apk</AndroidPackageFormat>
 	<AndroidMinSdkVersion>26</AndroidMinSdkVersion>
 	<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
@@ -29,7 +29,7 @@
 	<AndroidAarLibrary Include="$(NuGetPackageRoot)ntvlibs.onnxruntime.cpu.onnxruntime.runtime.android\$(OnnxRuntimeVersion)\runtimes\android\native\onnxruntime.aar" />
   </ItemGroup>
   <ItemGroup>
-	<MauiIcon Include="Resources\AppIcon\appicon.svg" Color="#121212" />
+	<MauiIcon Include="Resources\AppIcon\appicon.svg" Color="#00C4CC" />
 	<MauiAsset Include="Resources\Raw\demucs_htdemucs_6s_s39_fp16w_ca.onnx" LogicalName="demucs_htdemucs_6s_s39_fp16w_ca.onnx" />
 	<MauiAsset Include="..\models\ggml-tiny.bin" LogicalName="ggml-tiny.bin" />
 	<MauiAsset Include="..\models\NOTICE.txt" LogicalName="whisper-model-notice.txt" />
