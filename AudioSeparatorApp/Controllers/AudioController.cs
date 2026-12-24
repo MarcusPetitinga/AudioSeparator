@@ -120,8 +120,23 @@ namespace AudioSeparatorApp.Controllers
                 startInfo.ArgumentList.Add("--audio-format");
                 startInfo.ArgumentList.Add("mp3");
                 startInfo.ArgumentList.Add("--no-playlist");
-                startInfo.ArgumentList.Add("--ffmpeg-location");
-                startInfo.ArgumentList.Add(Path.GetDirectoryName(Path.Combine(AppContext.BaseDirectory, "ffmpeg", "bin", "ffmpeg.exe"))!);
+                var nodePath = Environment.GetEnvironmentVariable("PATH")?
+                    .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(directory => Path.Combine(directory.Trim('"'), "node.exe"))
+                    .FirstOrDefault(System.IO.File.Exists);
+                if (nodePath is not null)
+                {
+                    startInfo.ArgumentList.Add("--js-runtimes");
+                    startInfo.ArgumentList.Add($"node:{nodePath}");
+                }
+                var ffmpegPath = _audioService.GetFfmpegExecutablePath();
+                if (System.IO.File.Exists(ffmpegPath))
+                {
+                    var ffmpegDirectory = Path.GetDirectoryName(ffmpegPath)!;
+                    startInfo.ArgumentList.Add("--ffmpeg-location");
+                    startInfo.ArgumentList.Add(ffmpegDirectory);
+                    startInfo.Environment["PATH"] = ffmpegDirectory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+                }
                 startInfo.ArgumentList.Add("-o");
                 startInfo.ArgumentList.Add(Path.Combine(tempPath, "audio.%(ext)s"));
                 startInfo.ArgumentList.Add($"ytsearch1:{musica} {artista}");
@@ -195,7 +210,28 @@ namespace AudioSeparatorApp.Controllers
         }
 
         [HttpGet]
-        public IActionResult AudioEditor() => View(new AudioEditorPageModel());
+        public IActionResult AudioEditor(string? source)
+        {
+            var model = new AudioEditorPageModel();
+            if (!string.IsNullOrWhiteSpace(source))
+            {
+                var sourcePath = ResolveOriginalAudio(source);
+                if (sourcePath is null)
+                {
+                    TempData["Error"] = "O áudio original não está disponível para edição. Carregue o arquivo novamente.";
+                    return View(model);
+                }
+
+                model.Segments.Add(new AudioEditSegmentInput
+                {
+                    ExistingFileName = source,
+                    StartTime = "00:00:00",
+                    EndTime = "00:05:00"
+                });
+                ViewBag.SourceUrl = $"/uploads/{Uri.EscapeDataString(source)}";
+            }
+            return View(model);
+        }
 
         [HttpPost]
         [RequestSizeLimit(2_000_000_000)]
@@ -203,6 +239,11 @@ namespace AudioSeparatorApp.Controllers
         public async Task<IActionResult> AudioEditor(AudioEditorPageModel model)
         {
             ViewBag.Segments = model.Segments;
+            var existingSource = model.Segments.FirstOrDefault(segment => !string.IsNullOrWhiteSpace(segment.ExistingFileName))?.ExistingFileName;
+            if (ResolveOriginalAudio(existingSource) is not null)
+            {
+                ViewBag.SourceUrl = $"/uploads/{Uri.EscapeDataString(existingSource!)}";
+            }
             if (model.Segments.Count is < 1 or > 30)
             {
                 TempData["Error"] = "Adicione de 1 a 30 trechos para montar o repertório.";
@@ -222,14 +263,19 @@ namespace AudioSeparatorApp.Controllers
                     { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
                 foreach (var (segment, index) in model.Segments.Select((segment, index) => (segment, index)))
                 {
-                    if (segment.File is null || segment.File.Length == 0)
-                    {
-                        throw new InvalidOperationException($"Selecione um arquivo para o trecho {index + 1}.");
-                    }
-                    var extension = Path.GetExtension(Path.GetFileName(segment.File.FileName));
+                    var hasUpload = segment.File is { Length: > 0 };
+                    var extension = hasUpload
+                        ? Path.GetExtension(Path.GetFileName(segment.File!.FileName))
+                        : Path.GetExtension(segment.ExistingFileName);
                     if (!supportedExtensions.Contains(extension))
                     {
-                        throw new InvalidOperationException($"O formato do trecho {index + 1} não é suportado.");
+                        throw new InvalidOperationException($"Selecione um arquivo de áudio válido para o trecho {index + 1}.");
+                    }
+
+                    var existingPath = hasUpload ? null : ResolveOriginalAudio(segment.ExistingFileName);
+                    if (!hasUpload && existingPath is null)
+                    {
+                        throw new InvalidOperationException($"O arquivo original do trecho {index + 1} não está mais disponível. Selecione-o novamente.");
                     }
                     if (!TryParseEditorTime(segment.StartTime, out var start) || !TryParseEditorTime(segment.EndTime, out var end))
                     {
@@ -240,10 +286,11 @@ namespace AudioSeparatorApp.Controllers
                         throw new InvalidOperationException($"Os tempos do trecho {index + 1} são inválidos ou ultrapassam 2 horas.");
                     }
 
-                    var inputPath = Path.Combine(tempDirectory, $"segment-{index:D2}{extension}");
-                    await using (var stream = new FileStream(inputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    var inputPath = existingPath ?? Path.Combine(tempDirectory, $"segment-{index:D2}{extension}");
+                    if (hasUpload)
                     {
-                        await segment.File.CopyToAsync(stream, HttpContext.RequestAborted);
+                        await using var stream = new FileStream(inputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        await segment.File!.CopyToAsync(stream, HttpContext.RequestAborted);
                     }
                     inputPaths.Add(inputPath);
                     startTimes.Add(start);
@@ -287,6 +334,22 @@ namespace AudioSeparatorApp.Controllers
                 return NotFound();
             }
             return PhysicalFile(filePath, "audio/mpeg", "repertorio.mp3");
+        }
+
+        private string? ResolveOriginalAudio(string? fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName) || Path.GetFileName(fileName) != fileName)
+            {
+                return null;
+            }
+
+            var uploadsRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "uploads"));
+            var filePath = Path.GetFullPath(Path.Combine(uploadsRoot, fileName));
+            var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
+            return filePath.StartsWith(uploadsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && supportedExtensions.Contains(Path.GetExtension(fileName))
+                && System.IO.File.Exists(filePath) ? filePath : null;
         }
 
         private static bool TryParseEditorTime(string value, out TimeSpan result) =>

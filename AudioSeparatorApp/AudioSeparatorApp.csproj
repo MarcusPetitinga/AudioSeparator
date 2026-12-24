@@ -31,8 +31,8 @@
     <Content Include="Python\separate.py" CopyToPublishDirectory="Always" />
     <Content Include="..\models\ggml-tiny.bin" Link="models\ggml-tiny.bin" CopyToPublishDirectory="Always" />
     <Content Include="..\models\NOTICE.txt" Link="models\NOTICE.txt" CopyToPublishDirectory="Always" />
-    <Content Include="..\ffmpeg\bin\ffmpeg.exe" Link="ffmpeg\bin\ffmpeg.exe" CopyToPublishDirectory="Always" Condition="Exists('..\ffmpeg\bin\ffmpeg.exe')" />
-    <Content Include="..\AudioSeparatorApp\YPT\yt-dlp.exe" Link="YPT\yt-dlp.exe" CopyToPublishDirectory="Always" Condition="Exists('..\AudioSeparatorApp\YPT\yt-dlp.exe')" />
+    <Content Include="..\ffmpeg\bin\ffmpeg.exe" Link="ffmpeg\bin\ffmpeg.exe" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" Condition="Exists('..\ffmpeg\bin\ffmpeg.exe')" />
+    <Content Include="..\AudioSeparatorApp\YPT\yt-dlp.exe" Link="YPT\yt-dlp.exe" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" Condition="Exists('..\AudioSeparatorApp\YPT\yt-dlp.exe')" />
   </ItemGroup>
 
   <ItemGroup>

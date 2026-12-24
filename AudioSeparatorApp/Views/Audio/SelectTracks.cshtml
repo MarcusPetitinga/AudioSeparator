@@ -61,5 +61,5 @@
 
 <hr class="my-4" />
 
-<a asp-action="AudioEditor" class="btn btn-secondary me-2">Editar áudio e montar repertório</a>
+<a asp-action="AudioEditor" asp-route-source="@audioOriginal" class="btn btn-secondary me-2">Editar áudio original e montar repertório</a>
 <a asp-action="GerarCifra" class="btn btn-info">Gerar letra e acordes a partir de um áudio</a>

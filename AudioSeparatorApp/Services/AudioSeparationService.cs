@@ -187,6 +187,8 @@ namespace AudioSeparatorApp.Services
                 : OperatingSystem.IsWindows() ? "python" : "python3";
         }
 
+        public string GetFfmpegExecutablePath() => GetFfmpegExecutable();
+
         private string GetFfmpegExecutable()
         {
             var configuredPath = _configuration["Audio:FfmpegExecutable"];

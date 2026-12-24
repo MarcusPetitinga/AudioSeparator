@@ -56,6 +56,7 @@
         [...segments.querySelectorAll('.segment-card')].forEach((card, index, cards) => {
             card.querySelector('h3').textContent = `Trecho ${index + 1}`;
             card.querySelector('input[type="file"]').name = `Segments[${index}].File`;
+            card.querySelector('.existing-file').name = `Segments[${index}].ExistingFileName`;
             card.querySelector('.start-time').name = `Segments[${index}].StartTime`;
             card.querySelector('.end-time').name = `Segments[${index}].EndTime`;
             card.querySelector('.remove-segment').disabled = cards.length === 1;
@@ -84,25 +85,18 @@
         renumberSegments();
     });
 
-    segments.addEventListener('change', async event => {
-        if (!event.target.matches('input[type="file"]') || !event.target.files.length) return;
-        const card = event.target.closest('.segment-card');
-        const file = event.target.files[0];
-        if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
-        card.__audioUrl = URL.createObjectURL(file);
-        const preview = card.querySelector('.segment-preview');
-        preview.src = card.__audioUrl;
-        preview.load();
-        preview.onloadedmetadata = () => {
-            const duration = Math.floor(preview.duration);
-            if (!Number.isFinite(duration) || duration <= 0) return;
-            card.dataset.duration = String(duration);
-            card.querySelector('.end-time').value = formatTime(duration);
-            drawTimeline(card);
-        };
+    async function loadWaveform(card, file) {
         card.__waveformPeaks = null;
         drawTimeline(card);
-        if (file.size > 12 * 1024 * 1024 || !window.AudioContext) return;
+        const help = card.querySelector('.waveform-help');
+        if (file.size > 12 * 1024 * 1024) {
+            help.textContent = 'Áudio longo: arraste na régua para selecionar o corte; a forma de onda detalhada não é gerada para evitar alto uso de memória.';
+            return;
+        }
+        if (!window.AudioContext) {
+            help.textContent = 'Arraste na régua para selecionar o corte; este navegador não oferece decodificação de forma de onda.';
+            return;
+        }
         let audioContext;
         try {
             audioContext = new AudioContext();
@@ -118,8 +112,63 @@
             drawTimeline(card);
         } catch {
             card.__waveformPeaks = null;
+            help.textContent = 'A forma de onda detalhada não pôde ser decodificada; arraste na régua para selecionar o corte.';
         } finally {
             if (audioContext) await audioContext.close();
+        }
+    }
+
+    function initializePreview(card) {
+        const preview = card.querySelector('.segment-preview');
+        if (!preview.getAttribute('src')) return;
+        preview.onloadedmetadata = () => {
+            const duration = Math.floor(preview.duration);
+            if (!Number.isFinite(duration) || duration <= 0) return;
+            card.dataset.duration = String(duration);
+            card.querySelector('.end-time').value = formatTime(duration);
+            drawTimeline(card);
+        };
+        preview.load();
+        const help = card.querySelector('.waveform-help');
+        fetch(preview.src, { method: 'HEAD' }).then(response => {
+            const size = Number(response.headers.get('content-length'));
+            if (!response.ok || !size) throw new Error('Não foi possível verificar o tamanho do áudio.');
+            if (size > 12 * 1024 * 1024) {
+                help.textContent = 'Áudio longo: arraste na régua para selecionar o corte; a forma de onda detalhada não é gerada para evitar alto uso de memória.';
+                return null;
+            }
+            return fetch(preview.src).then(audioResponse => audioResponse.ok ? audioResponse.blob() : null);
+        }).then(blob => { if (blob) return loadWaveform(card, blob); })
+            .catch(() => { help.textContent = 'Arraste na régua para selecionar o corte; não foi possível gerar a forma de onda detalhada.'; });
+    }
+
+    segments.addEventListener('change', async event => {
+        if (!event.target.matches('input[type="file"]') || !event.target.files.length) return;
+        const card = event.target.closest('.segment-card');
+        const file = event.target.files[0];
+        card.querySelector('.existing-file').value = '';
+        if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
+        card.__audioUrl = URL.createObjectURL(file);
+        const preview = card.querySelector('.segment-preview');
+        preview.src = card.__audioUrl;
+        preview.onloadedmetadata = () => {
+            const duration = Math.floor(preview.duration);
+            if (!Number.isFinite(duration) || duration <= 0) return;
+            card.dataset.duration = String(duration);
+            card.querySelector('.end-time').value = formatTime(duration);
+            drawTimeline(card);
+        };
+        preview.load();
+        await loadWaveform(card, file);
+    });
+
+    document.getElementById('audioEditorForm').addEventListener('submit', event => {
+        const missingAudio = [...segments.querySelectorAll('.segment-card')].find(card =>
+            !card.querySelector('input[type="file"]').files.length && !card.querySelector('.existing-file').value);
+        if (missingAudio) {
+            event.preventDefault();
+            alert('Selecione um arquivo de áudio para cada trecho ou use o áudio original carregado.');
+            missingAudio.querySelector('input[type="file"]').focus();
         }
     });
 
@@ -195,4 +244,5 @@
 
     window.addEventListener('resize', renumberSegments);
     renumberSegments();
+    segments.querySelectorAll('.segment-card').forEach(initializePreview);
 })();
