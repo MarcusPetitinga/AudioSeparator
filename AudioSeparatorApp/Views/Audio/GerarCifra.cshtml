@@ -1,0 +1,44 @@
+@model AudioSeparatorApp.Services.AudioAnalysisResult
+@{
+    ViewData["Title"] = "Gerar letra e acordes pelo áudio";
+}
+
+<h2 class="mb-3">Gerar letra e acordes pelo áudio</h2>
+<p>O áudio é analisado localmente neste computador. A transcrição e os acordes são estimativas automáticas; músicas cantadas podem precisar de revisão.</p>
+
+<form asp-action="GerarCifra" asp-controller="Audio" method="post" enctype="multipart/form-data" class="mb-4">
+    <div class="mb-3">
+        <label for="audioFile" class="form-label">Selecione uma música (até 500 MB; máximo de 30 minutos):</label>
+        <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" required />
+    </div>
+    <button type="submit" class="btn btn-primary">Analisar áudio e gerar letra e acordes</button>
+</form>
+
+@if (Model is not null)
+{
+    <div class="alert alert-info">Processamento feito neste computador; o arquivo não foi enviado a um serviço externo.</div>
+    <div class="row g-4">
+        <section class="col-12 col-lg-7">
+            <h3>Letra reconhecida</h3>
+            <pre class="p-3 rounded" style="white-space: pre-wrap; background: #1e1e1e; color: #f1f1f1; min-height: 12rem;">@(string.IsNullOrWhiteSpace(Model.Lyrics) ? "Não foi possível reconhecer palavras neste áudio." : Model.Lyrics)</pre>
+        </section>
+        <section class="col-12 col-lg-5">
+            <h3>Acordes estimados</h3>
+            @if (Model.Chords.Count == 0)
+            {
+                <p>Nenhum acorde pôde ser estimado.</p>
+            }
+            else
+            {
+                <ol class="list-group list-group-numbered">
+                    @foreach (var chord in Model.Chords)
+                    {
+                        <li class="list-group-item bg-dark text-light border-secondary">
+                            <time>@chord.Time.ToString(@"mm\:ss")</time> — <strong>@chord.Chord</strong>
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+    </div>
+}

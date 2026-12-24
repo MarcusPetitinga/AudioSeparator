@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+	<TargetFramework>net10.0-android</TargetFramework>
+	<OutputType>Exe</OutputType>
+	<RootNamespace>AudioSeparator.Mobile</RootNamespace>
+	<UseMaui>true</UseMaui>
+	<SingleProject>true</SingleProject>
+	<ImplicitUsings>enable</ImplicitUsings>
+	<Nullable>enable</Nullable>
+	<ApplicationTitle>Separador de Áudio</ApplicationTitle>
+	<ApplicationId>br.com.audioseparator.mobile</ApplicationId>
+	<ApplicationDisplayVersion>1.0.3</ApplicationDisplayVersion>
+	<ApplicationVersion>4</ApplicationVersion>
+	<AndroidPackageFormat>apk</AndroidPackageFormat>
+	<AndroidMinSdkVersion>26</AndroidMinSdkVersion>
+	<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+	<RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+	<AndroidUseAapt2>true</AndroidUseAapt2>
+	<OnnxRuntimeVersion>1.31.0</OnnxRuntimeVersion>
+  </PropertyGroup>
+  <ItemGroup>
+	<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.110" />
+	<PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="$(OnnxRuntimeVersion)" />
+	<PackageReference Include="NtvLibs.OnnxRuntime.CPU.runtime.android" Version="$(OnnxRuntimeVersion)" />
+	<PackageReference Include="Whisper.net" Version="1.9.6" />
+	<PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+  </ItemGroup>
+  <ItemGroup>
+	<AndroidAarLibrary Include="$(NuGetPackageRoot)ntvlibs.onnxruntime.cpu.onnxruntime.runtime.android\$(OnnxRuntimeVersion)\runtimes\android\native\onnxruntime.aar" />
+  </ItemGroup>
+  <ItemGroup>
+	<MauiAsset Include="Resources\Raw\demucs_htdemucs_6s_s39_fp16w_ca.onnx" LogicalName="demucs_htdemucs_6s_s39_fp16w_ca.onnx" />
+	<MauiAsset Include="..\models\ggml-tiny.bin" LogicalName="ggml-tiny.bin" />
+	<MauiAsset Include="..\models\NOTICE.txt" LogicalName="whisper-model-notice.txt" />
+  </ItemGroup>
+</Project>

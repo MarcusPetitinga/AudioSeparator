@@ -1,0 +1,50 @@
+﻿@model List<string>
+@{
+    ViewData["Title"] = "Selecionar Faixas";
+    var folder = ViewBag.Folder as string ?? "";
+    var audioOriginal = ViewBag.AudioOriginal as string;
+}
+
+@if (!string.IsNullOrWhiteSpace(audioOriginal))
+{
+    <div class="mb-4">
+        <h4>Áudio Original</h4>
+        <audio controls style="width: 100%;">
+            <source src="/uploads/@audioOriginal" />
+            Seu navegador não suporta o elemento de áudio.
+        </audio>
+    </div>
+}
+
+@if (System.IO.File.Exists(System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "wwwroot", folder, "final_output.mp3")))
+{
+    <div class="alert alert-success">
+        Mixagem pronta: <a asp-action="Download" asp-route-folder="@folder" asp-route-fileName="final_output.mp3">Baixar MP3</a>
+        · <a asp-action="Download" asp-route-folder="@folder" asp-route-fileName="final_output.wav">Baixar WAV</a>
+    </div>
+}
+
+<form method="post" asp-action="ExportSelected">
+    <h3 class="mb-3">Quais faixas deseja <span style="color: #dc3545;">remover</span>?</h3>
+    <input type="hidden" name="folder" value="@folder" />
+
+    <div class="mb-3">
+        @foreach (var track in Model.Where(name => !name.Equals("final_output.wav", StringComparison.OrdinalIgnoreCase)))
+        {
+            var id = $"track-{track}";
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" name="tracksToRemove" value="@track" id="@id" />
+                <label class="form-check-label" for="@id">@System.IO.Path.GetFileNameWithoutExtension(track)</label>
+                <audio controls preload="none" style="width: 100%;">
+                    <source src="/@folder/@track" type="audio/wav" />
+                </audio>
+            </div>
+        }
+    </div>
+
+    <button type="submit" class="btn btn-primary">🎼 Exportar mixagem sem selecionadas</button>
+</form>
+
+<hr class="my-4" />
+
+<a asp-action="GerarCifra" class="btn btn-info">Gerar letra e acordes a partir de um áudio</a>

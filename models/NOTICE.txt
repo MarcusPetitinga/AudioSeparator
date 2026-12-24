@@ -1,0 +1,6 @@
+Whisper transcription model
+
+The bundled ggml-tiny.bin file is from ggerganov/whisper.cpp, pinned to revision 5359861c739e955e79d9a303bcbc70fb988958b1. The repository metadata declares the model repository license as MIT.
+Source: https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1
+
+Whisper.net is distributed under the MIT license. Source: https://github.com/sandrohanea/whisper.net

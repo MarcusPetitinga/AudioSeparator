@@ -1,0 +1,9 @@
+*.bin binary
+*.dll binary
+*.exe binary
+*.onnx binary
+*.th binary
+
+# Preserve whitespace in vendored upstream files.
+AudioSeparatorApp/wwwroot/lib/jquery-validation-unobtrusive/jquery.validate.unobtrusive.js whitespace=-blank-at-eol
+ffmpeg/README.txt whitespace=-blank-at-eol,-blank-at-eof

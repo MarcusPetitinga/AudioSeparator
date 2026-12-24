@@ -1,0 +1,42 @@
+﻿@{
+    ViewBag.Title = "Buscar Música";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+<h2 class="mb-3">🎵 Buscar Música</h2>
+
+<!-- Barra de status -->
+<div id="statusBarContainer" class="progress" style="display:none; height: 25px; margin-bottom: 15px;">
+    <div id="statusBar" class="progress-bar progress-bar-striped progress-bar-animated bg-info"
+         role="progressbar" style="width: 100%">
+        ⏳ Separando faixas, aguarde...
+    </div>
+</div>
+
+<form id="formBuscarMusica" asp-action="BuscarMusica" method="post" onsubmit="mostrarBarra()">
+    <div class="form-group mb-3">
+        <label for="musica">Nome da Música</label>
+        <input type="text" name="musica" class="form-control" required />
+    </div>
+    <div class="form-group mb-3">
+        <label for="artista">Artista</label>
+        <input type="text" name="artista" class="form-control" required />
+    </div>
+    <button type="submit" class="btn btn-primary w-100">🎶 Buscar e Processar</button>
+</form>
+
+<a href="@Url.Action("Upload", "Audio")" class="btn btn-secondary mt-3 w-100">📂 Importar áudio manualmente</a>
+
+@section Scripts {
+    <script>
+        function mostrarBarra() {
+            const barContainer = document.getElementById('statusBarContainer');
+            const bar = document.getElementById('statusBar');
+
+            bar.classList.remove('bg-success', 'bg-danger');
+            bar.classList.add('bg-info', 'progress-bar-striped', 'progress-bar-animated');
+            bar.innerText = '⏳ Separando faixas, aguarde...';
+            barContainer.style.display = 'block';
+        }
+    </script>
+}

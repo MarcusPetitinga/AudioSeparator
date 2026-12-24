@@ -1,0 +1,15 @@
+﻿@{
+    ViewData["Title"] = "Enviar Áudio";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+<h2 class="mb-4">🎵 Enviar Áudio</h2>
+
+<form asp-action="Upload" asp-controller="Audio" method="post" enctype="multipart/form-data">
+    <div class="form-group mb-3">
+        <label for="audioFile" class="form-label">Selecionar arquivo de áudio (até 500 MB):</label>
+        <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" required />
+    </div>
+
+    <button type="submit" class="btn btn-primary w-100">🎶 Separar faixas</button>
+</form>

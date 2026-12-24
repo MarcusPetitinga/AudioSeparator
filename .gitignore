@@ -1,0 +1,31 @@
+# Visual Studio and .NET outputs
+.vs/
+**/bin/
+!/ffmpeg/bin/
+**/obj/
+*.user
+*.suo
+
+# Generated installers and publish artifacts
+instaladores/
+**/publish/
+**/desktop-app/
+**/desktop-installer-staging/
+
+# Temporary user audio and generated outputs
+**/TempUploads/
+**/uploads/
+**/outputs/
+*.part
+
+# Local Python virtual environments and caches
+**/.venv/
+**/venv/
+**/__pycache__/
+
+# Redundant FFmpeg source archive (the runtime binaries are in ffmpeg/bin)
+ffmpeg-7.1.1-essentials_build.zip
+ffmpeg-7.1.1-essentials_build/
+
+# Locally generated, incorrectly named installer artifact
+/System.Text.RegularExpressions.MatchEvaluator
