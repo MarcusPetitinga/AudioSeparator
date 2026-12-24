@@ -10,15 +10,21 @@ $setupPath = Join-Path $outputRoot 'AudioSeparatorApp-Desktop-Setup.exe'
 $python = (Get-Command python -ErrorAction Stop).Source
 $pythonDirectory = Split-Path $python
 $modelSource = Join-Path $env:USERPROFILE '.cache\torch\hub\checkpoints\5c90dfd2-34c22ccb.th'
+$ytDlpSource = Join-Path $root 'AudioSeparatorApp\YPT\yt-dlp.exe'
 
 if (-not (Test-Path $project)) { throw "Projeto não encontrado: $project" }
 if (-not (Test-Path $modelSource)) { throw "Modelo Demucs htdemucs_6s não encontrado: $modelSource" }
+if (-not (Test-Path $ytDlpSource)) { throw "yt-dlp não encontrado para incluir no instalador: $ytDlpSource" }
 
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $appDirectory -Force | Out-Null
 
 dotnet publish $project --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output $appDirectory
 if ($LASTEXITCODE -ne 0) { throw 'A publicação do aplicativo Desktop falhou.' }
+
+$ytDlpDestination = Join-Path $appDirectory 'YPT'
+New-Item -ItemType Directory -Path $ytDlpDestination -Force | Out-Null
+Copy-Item -LiteralPath $ytDlpSource -Destination (Join-Path $ytDlpDestination 'yt-dlp.exe') -Force
 
 $pythonDestination = Join-Path $appDirectory 'python'
 New-Item -ItemType Directory -Path $pythonDestination -Force | Out-Null
@@ -85,6 +91,8 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $staging -Force -ErrorAction Stop
     $stagedExe = Join-Path $staging $exeName
     if (-not (Test-Path -LiteralPath $stagedExe)) { throw 'The desktop executable was not extracted.' }
+    $stagedYtDlp = Join-Path $staging 'YPT\yt-dlp.exe'
+    if (-not (Test-Path -LiteralPath $stagedYtDlp)) { throw 'yt-dlp was not extracted. The existing installation was left unchanged.' }
 
     if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction Stop }
     Move-Item -LiteralPath $staging -Destination $install
@@ -114,7 +122,7 @@ try {
     $quote = [char]34
     $uninstallString = 'cmd.exe /c ' + $quote + $quote + $uninstaller + $quote + $quote
     New-ItemProperty -Path $key -Name DisplayName -Value 'Separador de Audio' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $key -Name DisplayVersion -Value '1.1.1' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $key -Name DisplayVersion -Value '1.1.2' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name Publisher -Value 'AudioSeparatorApp' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name InstallLocation -Value $install -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $key -Name DisplayIcon -Value $exe -PropertyType String -Force | Out-Null

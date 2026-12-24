@@ -93,10 +93,15 @@ namespace AudioSeparatorApp.Controllers
                 return View();
             }
 
-            var downloader = Path.Combine(AppContext.BaseDirectory, "YPT", "yt-dlp.exe");
-            if (!System.IO.File.Exists(downloader))
+            var downloaderCandidates = new[]
             {
-                TempData["Error"] = "yt-dlp não foi incluído nesta instalação.";
+                Path.Combine(AppContext.BaseDirectory, "YPT", "yt-dlp.exe"),
+                Path.Combine(_env.ContentRootPath, "YPT", "yt-dlp.exe")
+            };
+            var downloader = downloaderCandidates.FirstOrDefault(System.IO.File.Exists);
+            if (downloader is null)
+            {
+                TempData["Error"] = $"yt-dlp não foi encontrado. Caminhos verificados: {string.Join("; ", downloaderCandidates)}";
                 return View();
             }
 

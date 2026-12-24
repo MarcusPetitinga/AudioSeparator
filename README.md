@@ -14,7 +14,7 @@ AudioSeparator contains independent Windows desktop and Android applications for
 - Select stems to remove, listen to the custom mobile mix, then export it as one WAV directly to Android Downloads, named `<song>-editado.wav`.
 - Analyze local audio in Portuguese with a song-aware Whisper prompt, then edit/export the automatically formatted chord sheet; automatic recognition of singing still needs review for exact lyrics.
 - Open the requested song's official Cifra Club page from the Desktop result or Android lookup screen and use Cifra Club's own download options.
-- Cut and join ordered audio clips into a two-hour repertory on Desktop and Android; Android accepts MP3 and WAV and decodes MP3 locally.
+- Cut and join ordered audio clips into a two-hour repertory on Desktop and Android; drag on the waveform to select cuts and drag clips to reorder them. Android accepts MP3 and WAV and decodes MP3 locally.
 - Separate audio up to two hours. Desktop separation runs in five-minute chunks; Android processes model segments directly and requires substantial free storage and processing time.
 
 ## Requirements

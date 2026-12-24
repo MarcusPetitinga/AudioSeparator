@@ -15,6 +15,12 @@ public sealed class MobileAudioEditorService
         return TimeSpan.FromSeconds(reader.FrameCount / (double)reader.SampleRate);
     }
 
+    public float[] GetWaveformPeaks(string path, int bucketCount = 700)
+    {
+        using var reader = PcmWaveReader.Open(path);
+        return reader.GetWaveformPeaks(bucketCount);
+    }
+
     public Task<string> JoinSegmentsAsync(IReadOnlyList<AudioEditSegment> segments, CancellationToken cancellationToken)
     {
         return Task.Run(() => JoinSegments(segments, cancellationToken), cancellationToken);
@@ -194,6 +200,40 @@ public sealed class MobileAudioEditorService
                 stream.Dispose();
                 throw;
             }
+        }
+
+        public float[] GetWaveformPeaks(int bucketCount)
+        {
+            if (bucketCount <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(bucketCount));
+            }
+
+            var peaks = new float[bucketCount];
+            if (FrameCount == 0) return peaks;
+            var bytesPerSample = _bitsPerSample / 8;
+            var bytesPerFrame = _channels * bytesPerSample;
+            var sampleBytes = new byte[bytesPerFrame];
+            for (var bucket = 0; bucket < bucketCount; bucket++)
+            {
+                var startFrame = (long)bucket * FrameCount / bucketCount;
+                var endFrame = (long)(bucket + 1) * FrameCount / bucketCount;
+                var framesInBucket = Math.Max(1, endFrame - startFrame);
+                var sampleCount = (int)Math.Min(16, framesInBucket);
+                for (var sample = 0; sample < sampleCount; sample++)
+                {
+                    var frame = startFrame + (sampleCount == 1 ? framesInBucket / 2 : (long)sample * (framesInBucket - 1) / (sampleCount - 1));
+                    _stream.Position = _dataOffset + frame * bytesPerFrame;
+                    _stream.ReadExactly(sampleBytes);
+                    for (var channel = 0; channel < _channels; channel++)
+                    {
+                        var amplitude = Math.Abs((long)ReadSample(sampleBytes, 0, channel, bytesPerSample));
+                        peaks[bucket] = Math.Max(peaks[bucket], amplitude / 32768f);
+                    }
+                }
+            }
+
+            return peaks;
         }
 
         public void ReadResampledStereo(long sourceStartFrame, long outputStartFrame, int outputFrameCount, short[] destination)

@@ -39,7 +39,7 @@ public sealed class AudioEditorPage : ContentPage
                 Children =
                 {
                     new Label { Text = "Editor de áudio e repertório", FontSize = 25, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#00c4cc") },
-                    new Label { Text = "Adicione arquivos na ordem desejada, ajuste o início e o fim de cada trecho e monte um único WAV de até 2 horas. Áudios longos exigem bastante espaço livre.", TextColor = Colors.LightGray },
+                    new Label { Text = "Arraste na forma de onda para selecionar o corte. Arraste o botão de cada trecho para mudar a ordem e juntar as músicas em um WAV de até 2 horas.", TextColor = Colors.LightGray },
                     addButton,
                     _segmentsLayout,
                     _buildButton,
@@ -80,7 +80,8 @@ public sealed class AudioEditorPage : ContentPage
                     await source.CopyToAsync(destination);
                 }
                 var duration = _editorService.GetDuration(savedPath);
-                AddSegment(savedPath, selectedFile.FileName, duration);
+                var waveformPeaks = await Task.Run(() => _editorService.GetWaveformPeaks(savedPath));
+                AddSegment(savedPath, selectedFile.FileName, duration, waveformPeaks);
                 _currentOutputPath = null;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
@@ -103,27 +104,59 @@ public sealed class AudioEditorPage : ContentPage
         UpdateExportButtons();
     }
 
-    private void AddSegment(string path, string name, TimeSpan duration)
+    private void AddSegment(string path, string name, TimeSpan duration, float[] waveformPeaks)
     {
         var startEntry = new Entry { Text = "00:00:00", Keyboard = Keyboard.Text, Placeholder = "HH:MM:SS", TextColor = Colors.White };
         var endEntry = new Entry { Text = duration.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture), Keyboard = Keyboard.Text, Placeholder = "HH:MM:SS", TextColor = Colors.White };
-        startEntry.TextChanged += InvalidateOutput;
-        endEntry.TextChanged += InvalidateOutput;
-        var segment = new SegmentInput(path, name, startEntry, endEntry);
+        var waveform = new WaveformDrawable(waveformPeaks, duration.TotalSeconds);
+        var timeline = new GraphicsView { Drawable = waveform, HeightRequest = 92, HorizontalOptions = LayoutOptions.Fill };
+        var segment = new SegmentInput(path, name, duration, startEntry, endEntry, waveform, timeline);
+        startEntry.TextChanged += (sender, args) => { InvalidateOutput(sender, args); UpdateWaveform(segment); };
+        endEntry.TextChanged += (sender, args) => { InvalidateOutput(sender, args); UpdateWaveform(segment); };
+        timeline.StartInteraction += (_, args) =>
+        {
+            if (!args.Touches.Any()) return;
+            segment.SelectionAnchorSeconds = GetTimelineTime(args.Touches.First().X, timeline.Width, duration);
+            segment.IsSelecting = true;
+        };
+        timeline.DragInteraction += (_, args) =>
+        {
+            if (segment.IsSelecting && args.Touches.Any())
+            {
+                SetSelectionFromDrag(segment, GetTimelineTime(args.Touches.First().X, timeline.Width, duration));
+            }
+        };
+        timeline.EndInteraction += (_, args) =>
+        {
+            if (segment.IsSelecting && args.Touches.Any())
+            {
+                SetSelectionFromDrag(segment, GetTimelineTime(args.Touches.First().X, timeline.Width, duration));
+            }
+            segment.IsSelecting = false;
+        };
+
         var moveUpButton = new Button { Text = "↑" };
         moveUpButton.Clicked += (_, _) => MoveSegment(segment, -1);
         var moveDownButton = new Button { Text = "↓" };
         moveDownButton.Clicked += (_, _) => MoveSegment(segment, 1);
+        var dragHandle = new Button { Text = "⠿ Arraste para ordenar" };
+        var dragGesture = new PanGestureRecognizer();
+        dragGesture.PanUpdated += (_, args) =>
+        {
+            if (args.StatusType != GestureStatus.Completed || Math.Abs(args.TotalY) < 30) return;
+            var stepHeight = Math.Max(120, segment.Card.Height + 12);
+            var steps = Math.Max(1, (int)Math.Round(Math.Abs(args.TotalY) / stepHeight));
+            MoveSegmentTo(segment, _segments.IndexOf(segment) + Math.Sign(args.TotalY) * steps);
+        };
+        dragHandle.GestureRecognizers.Add(dragGesture);
+
         var removeButton = new Button { Text = "Remover" };
         removeButton.Clicked += (_, _) =>
         {
             _segments.Remove(segment);
             _segmentsLayout.Children.Remove(segment.Card);
             _currentOutputPath = null;
-            if (File.Exists(segment.Path))
-            {
-                File.Delete(segment.Path);
-            }
+            if (File.Exists(segment.Path)) File.Delete(segment.Path);
             _statusLabel.Text = $"{_segments.Count} trecho(s) na lista.";
             UpdateExportButtons();
         };
@@ -139,30 +172,55 @@ public sealed class AudioEditorPage : ContentPage
                 {
                     new Label { Text = name, TextColor = Colors.White, FontAttributes = FontAttributes.Bold },
                     new Label { Text = $"Duração: {duration:hh\\:mm\\:ss}", TextColor = Colors.LightGray },
+                    timeline,
+                    new Label { Text = "Arraste sobre a forma de onda para selecionar o início e o fim do corte.", TextColor = Colors.LightGray, FontSize = 12 },
                     new HorizontalStackLayout { Spacing = 8, Children = { new Label { Text = "Início", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center }, startEntry, new Label { Text = "Fim", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center }, endEntry } },
-                    new HorizontalStackLayout { Spacing = 8, Children = { moveUpButton, moveDownButton, removeButton } }
+                    new HorizontalStackLayout { Spacing = 8, Children = { dragHandle, moveUpButton, moveDownButton, removeButton } }
                 }
             }
         };
         segment.Card = card;
         _segments.Add(segment);
         _segmentsLayout.Children.Add(card);
+        UpdateWaveform(segment);
     }
 
-    private void MoveSegment(SegmentInput segment, int offset)
+    private void MoveSegment(SegmentInput segment, int offset) => MoveSegmentTo(segment, _segments.IndexOf(segment) + offset);
+
+    private void MoveSegmentTo(SegmentInput segment, int targetIndex)
     {
         var currentIndex = _segments.IndexOf(segment);
-        var targetIndex = currentIndex + offset;
-        if (currentIndex < 0 || targetIndex < 0 || targetIndex >= _segments.Count)
-        {
-            return;
-        }
+        targetIndex = Math.Clamp(targetIndex, 0, _segments.Count - 1);
+        if (currentIndex < 0 || targetIndex == currentIndex) return;
         _segments.RemoveAt(currentIndex);
         _segments.Insert(targetIndex, segment);
         _segmentsLayout.Children.Remove(segment.Card);
         _segmentsLayout.Children.Insert(targetIndex, segment.Card);
         _currentOutputPath = null;
         UpdateExportButtons();
+    }
+
+    private static double GetTimelineTime(float x, double width, TimeSpan duration) =>
+        width <= 0 ? 0 : Math.Clamp(x / width, 0, 1) * duration.TotalSeconds;
+
+    private void SetSelectionFromDrag(SegmentInput segment, double currentSeconds)
+    {
+        var start = Math.Min(segment.SelectionAnchorSeconds, currentSeconds);
+        var end = Math.Max(segment.SelectionAnchorSeconds, currentSeconds);
+        if (end - start < 0.25)
+        {
+            end = Math.Min(segment.Duration.TotalSeconds, start + 1);
+            start = Math.Max(0, end - 1);
+        }
+        segment.StartEntry.Text = TimeSpan.FromSeconds(start).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture);
+        segment.EndEntry.Text = TimeSpan.FromSeconds(end).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture);
+    }
+
+    private static void UpdateWaveform(SegmentInput segment)
+    {
+        if (!TryParseTime(segment.StartEntry.Text, out var start) || !TryParseTime(segment.EndEntry.Text, out var end)) return;
+        segment.Waveform.SetSelection(start.TotalSeconds, end.TotalSeconds);
+        segment.Timeline.Invalidate();
     }
 
     private void InvalidateOutput(object? sender, TextChangedEventArgs e)
@@ -322,12 +380,63 @@ public sealed class AudioEditorPage : ContentPage
         _exportButton.IsEnabled = hasOutput;
     }
 
-    private sealed class SegmentInput(string path, string name, Entry startEntry, Entry endEntry)
+    private sealed class SegmentInput(string path, string name, TimeSpan duration, Entry startEntry, Entry endEntry, WaveformDrawable waveform, GraphicsView timeline)
     {
         public string Path { get; } = path;
         public string Name { get; } = name;
+        public TimeSpan Duration { get; } = duration;
         public Entry StartEntry { get; } = startEntry;
         public Entry EndEntry { get; } = endEntry;
+        public WaveformDrawable Waveform { get; } = waveform;
+        public GraphicsView Timeline { get; } = timeline;
+        public double SelectionAnchorSeconds { get; set; }
+        public bool IsSelecting { get; set; }
         public Border Card { get; set; } = null!;
+    }
+
+    private sealed class WaveformDrawable : IDrawable
+    {
+        private readonly float[] _peaks;
+        private readonly double _durationSeconds;
+        private double _selectionStart;
+        private double _selectionEnd;
+
+        public WaveformDrawable(float[] peaks, double durationSeconds)
+        {
+            _peaks = peaks;
+            _durationSeconds = durationSeconds;
+            _selectionEnd = durationSeconds;
+        }
+
+        public void SetSelection(double start, double end)
+        {
+            _selectionStart = Math.Clamp(start, 0, _durationSeconds);
+            _selectionEnd = Math.Clamp(end, _selectionStart, _durationSeconds);
+        }
+
+        public void Draw(ICanvas canvas, RectF dirtyRect)
+        {
+            canvas.FillColor = Color.FromArgb("#1e2932");
+            canvas.FillRectangle(dirtyRect);
+            if (_durationSeconds <= 0 || dirtyRect.Width <= 0 || dirtyRect.Height <= 0) return;
+            var startX = (float)(_selectionStart / _durationSeconds * dirtyRect.Width);
+            var endX = (float)(_selectionEnd / _durationSeconds * dirtyRect.Width);
+            canvas.FillColor = Color.FromArgb("#00c4cc");
+            canvas.FillRectangle(startX, 0, Math.Max(0, endX - startX), dirtyRect.Height);
+            var middle = dirtyRect.Height / 2;
+            var step = dirtyRect.Width / _peaks.Length;
+            for (var index = 0; index < _peaks.Length; index++)
+            {
+                var x = index * step;
+                canvas.StrokeColor = x >= startX && x <= endX ? Color.FromArgb("#003b42") : Color.FromArgb("#a6bac5");
+                var amplitude = Math.Max(2, _peaks[index] * (dirtyRect.Height - 12) / 2);
+                canvas.StrokeSize = Math.Max(1, step * 0.65f);
+                canvas.DrawLine(x, middle - amplitude, x, middle + amplitude);
+            }
+            canvas.StrokeColor = Colors.White;
+            canvas.StrokeSize = 2;
+            canvas.DrawLine(startX, 0, startX, dirtyRect.Height);
+            canvas.DrawLine(endX, 0, endX, dirtyRect.Height);
+        }
     }
 }
