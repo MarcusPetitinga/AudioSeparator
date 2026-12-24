@@ -62,13 +62,41 @@
             card.querySelector('.remove-segment').disabled = cards.length === 1;
             card.querySelector('.move-up').disabled = index === 0;
             card.querySelector('.move-down').disabled = index === cards.length - 1;
+            updatePreviewButtons(card, card.dataset.selectionPlaying === 'true');
             drawTimeline(card);
         });
+    }
+
+    function updatePreviewButtons(card, isPlaying) {
+        card.querySelector('.play-selection').disabled = !card.querySelector('.segment-preview').src;
+        card.querySelector('.stop-selection').disabled = !isPlaying;
+    }
+
+    async function playSelection(card) {
+        const preview = card.querySelector('.segment-preview');
+        const start = parseTime(card.querySelector('.start-time').value);
+        const end = parseTime(card.querySelector('.end-time').value);
+        const duration = Number(card.dataset.duration) || preview.duration;
+        if (!preview.src || !Number.isFinite(duration) || end <= start || end > duration) {
+            card.querySelector('.waveform-help').textContent = 'Escolha um trecho válido dentro da duração do áudio para ouvir a prévia.';
+            return;
+        }
+        preview.pause();
+        preview.currentTime = start;
+        try {
+            await preview.play();
+            card.dataset.selectionPlaying = 'true';
+            updatePreviewButtons(card, true);
+        } catch (error) {
+            card.querySelector('.waveform-help').textContent = `Não foi possível reproduzir o trecho: ${error.message}`;
+        }
     }
 
     function setSelection(card, first, second) {
         const duration = Number(card.dataset.duration) || 0;
         if (!duration) return;
+        const preview = card.querySelector('.segment-preview');
+        if (card.dataset.selectionPlaying === 'true') preview.pause();
         let start = Math.max(0, Math.min(duration, Math.floor(Math.min(first, second))));
         let end = Math.max(0, Math.min(duration, Math.floor(Math.max(first, second))));
         if (end <= start) {
@@ -118,14 +146,36 @@
         }
     }
 
+    function wirePreviewControls(card) {
+        const preview = card.querySelector('.segment-preview');
+        if (preview.dataset.selectionControlsWired === 'true') return;
+        preview.dataset.selectionControlsWired = 'true';
+        preview.addEventListener('timeupdate', () => {
+            if (card.dataset.selectionPlaying === 'true' && preview.currentTime >= parseTime(card.querySelector('.end-time').value)) {
+                preview.pause();
+                preview.currentTime = parseTime(card.querySelector('.end-time').value);
+                card.dataset.selectionPlaying = 'false';
+                updatePreviewButtons(card, false);
+            }
+        });
+        preview.addEventListener('pause', () => {
+            if (card.dataset.selectionPlaying === 'true') {
+                card.dataset.selectionPlaying = 'false';
+                updatePreviewButtons(card, false);
+            }
+        });
+    }
+
     function initializePreview(card) {
         const preview = card.querySelector('.segment-preview');
+        wirePreviewControls(card);
         if (!preview.getAttribute('src')) return;
         preview.onloadedmetadata = () => {
             const duration = Math.floor(preview.duration);
             if (!Number.isFinite(duration) || duration <= 0) return;
             card.dataset.duration = String(duration);
             card.querySelector('.end-time').value = formatTime(duration);
+            updatePreviewButtons(card, false);
             drawTimeline(card);
         };
         preview.load();
@@ -150,6 +200,7 @@
         if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
         card.__audioUrl = URL.createObjectURL(file);
         const preview = card.querySelector('.segment-preview');
+        wirePreviewControls(card);
         preview.src = card.__audioUrl;
         preview.onloadedmetadata = () => {
             const duration = Math.floor(preview.duration);
@@ -173,7 +224,10 @@
     });
 
     segments.addEventListener('input', event => {
-        if (event.target.matches(timeInputs)) drawTimeline(event.target.closest('.segment-card'));
+        if (!event.target.matches(timeInputs)) return;
+        const card = event.target.closest('.segment-card');
+        if (card.dataset.selectionPlaying === 'true') card.querySelector('.segment-preview').pause();
+        drawTimeline(card);
     });
 
     segments.addEventListener('pointerdown', event => {
@@ -231,7 +285,13 @@
     segments.addEventListener('click', event => {
         const card = event.target.closest('.segment-card');
         if (!card) return;
-        if (event.target.closest('.remove-segment')) {
+        if (event.target.closest('.play-selection')) {
+            playSelection(card);
+        } else if (event.target.closest('.stop-selection')) {
+            card.querySelector('.segment-preview').pause();
+            card.dataset.selectionPlaying = 'false';
+            updatePreviewButtons(card, false);
+        } else if (event.target.closest('.remove-segment')) {
             if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
             card.remove();
         } else if (event.target.closest('.move-up') && card.previousElementSibling) {

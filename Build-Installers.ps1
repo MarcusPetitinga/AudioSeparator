@@ -22,6 +22,12 @@ New-Item -ItemType Directory -Path $appDirectory -Force | Out-Null
 dotnet publish $project --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output $appDirectory
 if ($LASTEXITCODE -ne 0) { throw 'A publicação do aplicativo Desktop falhou.' }
 
+$separatorSource = Join-Path $root 'AudioSeparatorApp\Python\separate.py'
+$separatorDestination = Join-Path $appDirectory 'Python'
+if (-not (Test-Path -LiteralPath $separatorSource)) { throw "Script de separação não encontrado: $separatorSource" }
+New-Item -ItemType Directory -Path $separatorDestination -Force | Out-Null
+Copy-Item -LiteralPath $separatorSource -Destination (Join-Path $separatorDestination 'separate.py') -Force
+
 $ytDlpDestination = Join-Path $appDirectory 'YPT'
 New-Item -ItemType Directory -Path $ytDlpDestination -Force | Out-Null
 Copy-Item -LiteralPath $ytDlpSource -Destination (Join-Path $ytDlpDestination 'yt-dlp.exe') -Force

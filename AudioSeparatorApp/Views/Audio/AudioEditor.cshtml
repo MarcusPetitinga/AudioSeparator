@@ -29,6 +29,10 @@
                 <input type="file" name="Segments[@index].File" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" />
                 <canvas class="waveform-timeline w-100" height="92" style="touch-action: none; cursor: crosshair" aria-label="Arraste sobre a forma de onda para selecionar o trecho"></canvas>
                 <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o corte. Arraste o botão ⠿ para reorganizar as músicas.</div>
+                <div class="d-flex gap-2 mb-2">
+                    <button type="button" class="btn btn-outline-success play-selection" disabled>▶ Ouvir trecho selecionado</button>
+                    <button type="button" class="btn btn-outline-light stop-selection" disabled>■ Parar</button>
+                </div>
                 <audio class="segment-preview w-100 mb-3" controls preload="metadata" src="@(index == 0 ? ViewBag.SourceUrl : null)"></audio>
                 <div class="row g-2">
                     <div class="col-6">
@@ -72,6 +76,10 @@
         <input type="file" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" />
         <canvas class="waveform-timeline w-100" height="92" style="touch-action: none; cursor: crosshair" aria-label="Arraste sobre a forma de onda para selecionar o trecho"></canvas>
         <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o corte. Arraste o botão ⠿ para reorganizar as músicas.</div>
+        <div class="d-flex gap-2 mb-2">
+            <button type="button" class="btn btn-outline-success play-selection" disabled>▶ Ouvir trecho selecionado</button>
+            <button type="button" class="btn btn-outline-light stop-selection" disabled>■ Parar</button>
+        </div>
         <audio class="segment-preview w-100 mb-3" controls preload="metadata"></audio>
         <div class="row g-2">
             <div class="col-6"><label class="form-label">Cortar a partir de (HH:MM:SS)</label><input type="text" value="00:00:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required /></div>

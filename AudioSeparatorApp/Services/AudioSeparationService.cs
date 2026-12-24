@@ -24,10 +24,15 @@ namespace AudioSeparatorApp.Services
             var outputDir = Path.Combine(_environment.WebRootPath, "outputs", "separated", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(outputDir);
 
-            var scriptPath = Path.Combine(AppContext.BaseDirectory, "Python", "separate.py");
-            if (!File.Exists(scriptPath))
+            var scriptCandidates = new[]
             {
-                throw new FileNotFoundException("O script de separação não foi incluído na instalação.", scriptPath);
+                Path.Combine(AppContext.BaseDirectory, "Python", "separate.py"),
+                Path.Combine(_environment.ContentRootPath, "Python", "separate.py")
+            };
+            var scriptPath = scriptCandidates.FirstOrDefault(File.Exists);
+            if (scriptPath is null)
+            {
+                throw new FileNotFoundException($"O script de separação não foi encontrado. Caminhos verificados: {string.Join("; ", scriptCandidates)}");
             }
 
             var startInfo = CreateProcessStartInfo(GetPythonExecutable());
