@@ -188,6 +188,7 @@ public sealed class MainPage : ContentPage
     {
         _currentSeparation = result;
         _resultsSection.IsVisible = true;
+        _exportMixButton.IsVisible = true;
         var shareAllButton = new Button { Text = "Exportar as seis faixas" };
         shareAllButton.Clicked += async (_, _) =>
         {
@@ -266,8 +267,8 @@ public sealed class MainPage : ContentPage
         try
         {
             var mixPath = await _mixService.MixAsync(_currentSeparation, excludedStems, CancellationToken.None);
-            await Share.Default.RequestAsync(new ShareFileRequest("Mixagem personalizada", new ShareFile(mixPath)));
-            _statusLabel.Text = "Mixagem pronta para salvar ou compartilhar.";
+            await Share.Default.RequestAsync(new ShareFileRequest("Mixagem personalizada (um arquivo WAV)", new ShareFile(mixPath)));
+            _statusLabel.Text = "Mixagem criada em um único WAV. Escolha onde salvar ou compartilhar o arquivo.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -281,9 +282,11 @@ public sealed class MainPage : ContentPage
 
     private void UpdateMixExportButton()
     {
-        var hasIncludedStem = _removeSelections.Values.Any(selection => !selection.IsChecked);
-        _exportMixButton.IsEnabled = hasIncludedStem;
-        _exportMixButton.Text = hasIncludedStem ? "Exportar mixagem WAV" : "Mantenha ao menos uma faixa";
+        var includedStemCount = _removeSelections.Values.Count(selection => !selection.IsChecked);
+        _exportMixButton.IsEnabled = includedStemCount > 0;
+        _exportMixButton.Text = includedStemCount > 0
+            ? $"Salvar mixagem WAV ({includedStemCount} faixas, 1 arquivo)"
+            : "Mantenha ao menos uma faixa";
     }
 
     private static string GetStemDisplayName(string name) => name switch

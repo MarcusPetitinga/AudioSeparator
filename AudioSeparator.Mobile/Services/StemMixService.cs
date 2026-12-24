@@ -70,8 +70,7 @@ public sealed class StemMixService
                 }
                 for (var sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++)
                 {
-                    var normalized = (int)Math.Round(sum[sampleIndex] / (double)readers.Count);
-                    mixed[sampleIndex] = (short)Math.Clamp(normalized, short.MinValue, short.MaxValue);
+                    mixed[sampleIndex] = (short)Math.Clamp(sum[sampleIndex], (long)short.MinValue, (long)short.MaxValue);
                 }
                 foreach (var sample in mixed.AsSpan(0, sampleCount))
                 {

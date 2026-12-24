@@ -11,7 +11,7 @@ AudioSeparator contains independent Windows desktop and Android applications for
 ## Features
 
 - Separate audio into six stems: drums, bass, other, vocals, guitar and piano.
-- Select stems to remove and export a custom mix.
+- Select stems to remove and export the remaining mobile stems as one custom WAV mix.
 - Analyze local audio for an estimated lyric transcript and chord sequence.
 - Android accepts MP3 and WAV input; MP3 is decoded to WAV on-device.
 
