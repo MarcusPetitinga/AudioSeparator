@@ -5,7 +5,10 @@ import sys
 import tempfile
 import wave
 
-from demucs.separate import main
+import torch
+from demucs.apply import apply_model
+from demucs.pretrained import get_model
+from demucs.separate import load_track, save_audio
 
 
 STEMS = ("drums", "bass", "other", "vocals", "guitar", "piano")
@@ -70,7 +73,6 @@ def run(input_path, output_path):
     os.makedirs(demucs_root)
     writers = {stem: None for stem in STEMS}
     parameters = [None]
-    previous_argv = sys.argv
     try:
         pattern = os.path.join(chunks_root, "chunk-%04d.wav")
         subprocess.run([
@@ -90,9 +92,35 @@ def run(input_path, output_path):
             raise RuntimeError("Audio separation is limited to 2 hours.")
 
         model_name = "htdemucs_6s"
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        fast_mode = os.environ.get("AUDIO_SEPARATOR_FAST", "1") == "1"
+        if device == "cpu":
+            torch.set_num_threads(min(os.cpu_count() or 1, 8))
+        model = get_model(model_name)
+        model.eval()
         for chunk_path in chunks:
-            sys.argv = ["demucs", "--device", "cpu", "-n", model_name, "-o", demucs_root, chunk_path]
-            main()
+            mix = load_track(chunk_path, model.audio_channels, model.samplerate)
+            reference = mix.mean(0)
+            mix -= reference.mean()
+            mix /= reference.std()
+            sources = apply_model(
+                model,
+                mix[None],
+                device=device,
+                shifts=0 if fast_mode else 1,
+                split=True,
+                overlap=0.1 if fast_mode else 0.25,
+                progress=True,
+                num_workers=0,
+            )[0]
+            sources *= reference.std()
+            sources += reference.mean()
+            result_folder = os.path.join(demucs_root, model_name, os.path.splitext(os.path.basename(chunk_path))[0])
+            os.makedirs(result_folder, exist_ok=True)
+            for source, stem in zip(sources, model.sources):
+                save_audio(source, os.path.join(result_folder, f"{stem}.wav"),
+                           samplerate=model.samplerate, bitrate=320, preset=2,
+                           clip="rescale", as_float=False, bits_per_sample=16)
             _append_stems(chunk_path, demucs_root, output_path, model_name, writers, parameters)
             os.remove(chunk_path)
 
@@ -105,7 +133,6 @@ def run(input_path, output_path):
         details = error.stderr.strip() if error.stderr else str(error)
         raise RuntimeError(f"Could not prepare audio chunks: {details}") from error
     finally:
-        sys.argv = previous_argv
         for stem, writer in writers.items():
             if writer is not None:
                 writer.close()

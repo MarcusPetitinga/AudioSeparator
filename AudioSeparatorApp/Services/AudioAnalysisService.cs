@@ -12,11 +12,16 @@ public sealed class AudioAnalysisService
 {
     private const int SampleRate = 16000;
     private const int FftSize = 4096;
-    private readonly string _modelPath;
+    private readonly string[] _modelCandidates;
 
-    public AudioAnalysisService()
+    public AudioAnalysisService(IWebHostEnvironment environment)
     {
-        _modelPath = Path.Combine(AppContext.BaseDirectory, "models", "ggml-tiny.bin");
+        _modelCandidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, "models", "ggml-tiny.bin"),
+            Path.Combine(environment.ContentRootPath, "models", "ggml-tiny.bin"),
+            Path.GetFullPath(Path.Combine(environment.ContentRootPath, "..", "..", "..", "..", "models", "ggml-tiny.bin"))
+        ];
     }
 
     public async Task<AudioAnalysisResult> AnalyzeAsync(string audioPath, CancellationToken cancellationToken)
@@ -25,9 +30,10 @@ public sealed class AudioAnalysisService
         {
             throw new FileNotFoundException("O áudio enviado não foi encontrado.", audioPath);
         }
-        if (!File.Exists(_modelPath))
+        var modelPath = _modelCandidates.FirstOrDefault(File.Exists);
+        if (modelPath is null)
         {
-            throw new FileNotFoundException("O modelo de reconhecimento de voz não foi incluído nesta instalação.", _modelPath);
+            throw new FileNotFoundException($"O modelo de reconhecimento de voz não foi encontrado. Caminhos verificados: {string.Join("; ", _modelCandidates)}");
         }
 
         var normalizedPath = Path.Combine(Path.GetTempPath(), $"audioseparator-{Guid.NewGuid():N}.wav");
@@ -44,7 +50,7 @@ public sealed class AudioAnalysisService
                 throw new InvalidOperationException("O áudio deve ter no máximo 30 minutos para esta análise.");
             }
 
-            using var factory = WhisperFactory.FromPath(_modelPath);
+            using var factory = WhisperFactory.FromPath(modelPath);
             using var processor = factory.CreateBuilder()
                 .WithLanguage("pt")
                 .WithPrompt("Português brasileiro. Áudio cantado: transcreva literalmente apenas as palavras audíveis, sem completar versos ou inventar palavras.")

@@ -17,49 +17,197 @@ namespace AudioSeparatorApp.Controllers
     {
         private readonly AudioSeparationService _audioService;
         private readonly AudioAnalysisService _analysisService;
+        private readonly AudioSettingsStore _settingsStore;
         private readonly IWebHostEnvironment _env;
 
-        public AudioController(AudioSeparationService audioService, AudioAnalysisService analysisService, IWebHostEnvironment env)
+        public AudioController(AudioSeparationService audioService, AudioAnalysisService analysisService, AudioSettingsStore settingsStore, IWebHostEnvironment env)
         {
             _audioService = audioService;
             _analysisService = analysisService;
+            _settingsStore = settingsStore;
             _env = env;
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> Settings() => View(await _settingsStore.GetAsync(HttpContext.RequestAborted));
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Settings(string lyricsProvider, bool fastSeparation)
+        {
+            try
+            {
+                var settings = new AudioAppSettings { LyricsProvider = lyricsProvider, FastSeparation = fastSeparation };
+                await _settingsStore.SaveAsync(settings, HttpContext.RequestAborted);
+                TempData["Success"] = "Configurações salvas.";
+                return RedirectToAction(nameof(Settings));
+            }
+            catch (InvalidOperationException ex)
+            {
+                TempData["Error"] = ex.Message;
+                return View(await _settingsStore.GetAsync(HttpContext.RequestAborted));
+            }
+        }
+
+        [HttpGet]
+        public IActionResult Biblioteca() => View();
+
+        [HttpGet]
+        public IActionResult AudioLibrary()
+        {
+            var entries = new List<(string FileName, string Name, string Kind, DateTime ModifiedUtc)>();
+            var knownNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var directory in new[]
+            {
+                GetAudioLibraryDirectory(),
+                Path.Combine(_env.WebRootPath, "uploads")
+            }.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!Directory.Exists(directory)) continue;
+                foreach (var path in Directory.GetFiles(directory).Where(path => SupportedAudioExtensions.Contains(Path.GetExtension(path))))
+                {
+                    var fileName = Path.GetFileName(path);
+                    if (!knownNames.Add(fileName)) continue;
+                    var modified = System.IO.File.GetLastWriteTimeUtc(path);
+                    var kind = fileName.StartsWith("pesquisa-", StringComparison.OrdinalIgnoreCase)
+                        ? "Pesquisa"
+                        : fileName.StartsWith("repertorio-editado-", StringComparison.OrdinalIgnoreCase) ? "Mixagem editada" : "Áudio salvo";
+                    entries.Add((fileName, GetAudioDisplayName(fileName, modified), kind, modified));
+                }
+            }
+
+            var editedRoot = Path.Combine(_env.WebRootPath, "outputs", "edited");
+            if (Directory.Exists(editedRoot))
+            {
+                foreach (var directory in Directory.GetDirectories(editedRoot))
+                {
+                    var id = Path.GetFileName(directory);
+                    var outputPath = Path.Combine(directory, "repertorio.mp3");
+                    if (!Guid.TryParseExact(id, "N", out _) || !System.IO.File.Exists(outputPath)) continue;
+                    var modified = System.IO.File.GetLastWriteTimeUtc(outputPath);
+                    entries.Add(($"edited-{id}.mp3", $"Mixagem editada — {modified.ToLocalTime():g}", "Edição salva", modified));
+                }
+            }
+
+            return Json(entries.OrderByDescending(entry => entry.ModifiedUtc).Select(entry => new
+            {
+                fileName = entry.FileName,
+                name = entry.Name,
+                kind = entry.Kind,
+                modifiedUtc = entry.ModifiedUtc,
+                url = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = entry.FileName })
+            }));
+        }
+
+        [HttpGet]
+        public IActionResult LibraryAudio(string fileName)
+        {
+            var filePath = ResolveOriginalAudio(fileName);
+            if (filePath is null) return NotFound();
+            return PhysicalFile(filePath, GetAudioContentType(filePath), enableRangeProcessing: true);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public IActionResult DeleteLibraryAudio(string fileName)
+        {
+            var filePath = ResolveOriginalAudio(fileName);
+            if (filePath is null) return NotFound();
+
+            try
+            {
+                if (TryParseEditedAudioKey(fileName, out var editedId))
+                {
+                    var editedDirectory = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited", editedId));
+                    var editedRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited"));
+                    if (!editedDirectory.StartsWith(editedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return BadRequest();
+                    Directory.Delete(editedDirectory, recursive: true);
+                    return NoContent();
+                }
+
+                var libraryRoot = Path.GetFullPath(GetAudioLibraryDirectory());
+                var legacyUploadsRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "uploads"));
+                if (!IsFileInDirectory(filePath, libraryRoot) && !IsFileInDirectory(filePath, legacyUploadsRoot)) return BadRequest();
+                System.IO.File.Delete(filePath);
+                return NoContent();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Problem(title: "Não foi possível excluir o áudio salvo.", detail: ex.Message, statusCode: StatusCodes.Status409Conflict);
+            }
         }
 
         // GET: /Audio/Index
         public IActionResult Index() => View();
 
         [HttpGet]
-        public IActionResult GerarCifra() => View();
+        public async Task<IActionResult> GerarCifra(string? source)
+        {
+            await PopulateLyricsLookupAsync(source, null, null);
+            if (string.IsNullOrWhiteSpace(source)) return View();
+
+            var sourcePath = ResolveOriginalAudio(source);
+            if (sourcePath is null)
+            {
+                TempData["Error"] = "O áudio pesquisado não está mais disponível para análise. Selecione outro áudio salvo ou carregue um arquivo local.";
+                return View();
+            }
+
+            ViewBag.SourceFileName = source;
+            ViewBag.SourceUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = source });
+            try
+            {
+                var result = await _analysisService.AnalyzeAsync(sourcePath, HttpContext.RequestAborted);
+                return View("GerarCifra", result);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
+            {
+                TempData["Error"] = $"Não foi possível gerar a letra e os acordes: {ex.Message}";
+                return View();
+            }
+        }
 
         [HttpPost]
         [RequestSizeLimit(2_000_000_000)]
         [RequestFormLimits(MultipartBodyLengthLimit = 2_000_000_000)]
-        public async Task<IActionResult> GerarCifra(IFormFile file)
+        public async Task<IActionResult> GerarCifra(IFormFile? file, string? source, string? musica, string? artista)
         {
+            ViewBag.SourceFileName = source;
+            if (!string.IsNullOrWhiteSpace(source) && ResolveOriginalAudio(source) is not null)
+            {
+                ViewBag.SourceUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = source });
+            }
+            await PopulateLyricsLookupAsync(source, musica, artista);
             var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
-            if (file is null || file.Length == 0)
+            var hasUpload = file is { Length: > 0 };
+            var existingPath = hasUpload ? null : ResolveOriginalAudio(source);
+            if (!hasUpload && existingPath is null)
             {
-                TempData["Error"] = "Selecione um arquivo de áudio válido.";
+                TempData["Error"] = "Selecione um arquivo de áudio ou analise o áudio original pesquisado.";
+                ViewBag.SourceFileName = source;
                 return View();
             }
 
-            var extension = Path.GetExtension(Path.GetFileName(file.FileName));
+            var extension = hasUpload
+                ? Path.GetExtension(Path.GetFileName(file!.FileName))
+                : Path.GetExtension(existingPath!);
             if (!supportedExtensions.Contains(extension))
             {
                 TempData["Error"] = "Selecione um arquivo de áudio válido (MP3, WAV, FLAC, M4A, AAC, OGG, OPUS ou WMA).";
+                ViewBag.SourceFileName = source;
                 return View();
             }
 
             var tempDirectory = Path.Combine(Path.GetTempPath(), "AudioSeparatorApp", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDirectory);
-            var audioPath = Path.Combine(tempDirectory, $"audio{extension}");
+            var audioPath = existingPath ?? Path.Combine(tempDirectory, $"audio{extension}");
             try
             {
-                await using (var stream = new FileStream(audioPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                if (hasUpload)
                 {
-                    await file.CopyToAsync(stream, HttpContext.RequestAborted);
+                    await using var stream = new FileStream(audioPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await file!.CopyToAsync(stream, HttpContext.RequestAborted);
                 }
 
                 var result = await _analysisService.AnalyzeAsync(audioPath, HttpContext.RequestAborted);
@@ -68,6 +216,11 @@ namespace AudioSeparatorApp.Controllers
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
             {
                 TempData["Error"] = $"Não foi possível gerar a letra e os acordes: {ex.Message}";
+                ViewBag.SourceFileName = source;
+                if (!string.IsNullOrWhiteSpace(source) && ResolveOriginalAudio(source) is not null)
+                {
+                    ViewBag.SourceUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = source });
+                }
                 return View();
             }
             finally
@@ -158,20 +311,16 @@ namespace AudioSeparatorApp.Controllers
                     throw new FileNotFoundException("yt-dlp não gerou um arquivo de áudio.");
                 }
 
-                var uploadsPath = Path.Combine(_env.WebRootPath, "uploads");
-                Directory.CreateDirectory(uploadsPath);
+                var libraryPath = GetAudioLibraryDirectory();
+                Directory.CreateDirectory(libraryPath);
                 var extension = Path.GetExtension(downloadedFile);
-                var originalName = $"{Guid.NewGuid():N}{extension}";
-                var originalPath = Path.Combine(uploadsPath, originalName);
+                var safeTitle = MakeSafeAudioTitle($"{musica} - {artista}");
+                var originalName = $"pesquisa-{safeTitle}-{Guid.NewGuid():N}{extension}";
+                var originalPath = Path.Combine(libraryPath, originalName);
                 System.IO.File.Move(downloadedFile, originalPath);
 
                 var outputPath = await _audioService.SeparateAudioAsync(originalPath);
-                ViewBag.Folder = Path.GetRelativePath(_env.WebRootPath, outputPath).Replace('\\', '/');
-                ViewBag.AudioOriginal = originalName;
-                ViewBag.Musica = musica;
-                ViewBag.Artista = artista;
-                ViewBag.CifraUrl = BuildCifraClubUrl(musica, artista);
-                return View("SelectTracks", GetTrackNames(outputPath));
+                return await ShowTrackSelectionAsync(outputPath, originalName, musica, artista);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
             {
@@ -187,6 +336,22 @@ namespace AudioSeparatorApp.Controllers
             }
         }
 
+        private async Task<IActionResult> ShowTrackSelectionAsync(string outputPath, string originalName, string? musica = null, string? artista = null)
+        {
+            ViewBag.Folder = Path.GetRelativePath(_env.WebRootPath, outputPath).Replace('\\', '/');
+            ViewBag.AudioOriginal = originalName;
+            ViewBag.Musica = musica;
+            ViewBag.Artista = artista;
+            var settings = await _settingsStore.GetAsync(HttpContext.RequestAborted);
+            ViewBag.LyricsProvider = settings.LyricsProvider;
+            ViewBag.CifraUrl = string.IsNullOrWhiteSpace(musica) || string.IsNullOrWhiteSpace(artista)
+                ? null
+                : settings.LyricsProvider == "vagalume"
+                    ? $"https://www.vagalume.com.br/search.php?q={Uri.EscapeDataString($"{musica} {artista}")}"
+                    : BuildCifraClubUrl(musica, artista);
+            return View("SelectTracks", GetTrackNames(outputPath));
+        }
+
         private List<string> GetTrackNames(string outputPath) =>
             Directory.GetFiles(outputPath, "*.wav")
                 .Where(path => !string.Equals(Path.GetFileName(path), "final_output.wav", StringComparison.OrdinalIgnoreCase))
@@ -195,6 +360,68 @@ namespace AudioSeparatorApp.Controllers
                 .Cast<string>()
                 .OrderBy(name => name)
                 .ToList();
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ReprocessLibraryAudio(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName) || !fileName.StartsWith("pesquisa-", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest("Selecione uma pesquisa de áudio salva.");
+            }
+
+            var audioPath = ResolveOriginalAudio(fileName);
+            if (audioPath is null)
+            {
+                TempData["Error"] = "O áudio desta pesquisa não está mais disponível na biblioteca.";
+                return RedirectToAction(nameof(BuscarMusica));
+            }
+
+            try
+            {
+                var (musica, artista) = GetSavedSearchMetadata(fileName);
+                var outputPath = await _audioService.SeparateAudioAsync(audioPath);
+                return await ShowTrackSelectionAsync(outputPath, fileName, musica, artista);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
+            {
+                TempData["Error"] = $"Não foi possível separar novamente o áudio salvo: {ex.Message}";
+                return RedirectToAction(nameof(BuscarMusica));
+            }
+        }
+
+        private async Task PopulateLyricsLookupAsync(string? source, string? musica, string? artista)
+        {
+            if ((!string.IsNullOrWhiteSpace(source)) && (string.IsNullOrWhiteSpace(musica) || string.IsNullOrWhiteSpace(artista)))
+            {
+                var metadata = GetSavedSearchMetadata(source);
+                musica = string.IsNullOrWhiteSpace(musica) ? metadata.Music : musica;
+                artista = string.IsNullOrWhiteSpace(artista) ? metadata.Artist : artista;
+            }
+
+            var settings = await _settingsStore.GetAsync(HttpContext.RequestAborted);
+            ViewBag.Musica = musica;
+            ViewBag.Artista = artista;
+            ViewBag.LyricsProvider = settings.LyricsProvider;
+            ViewBag.LyricsSearchUrl = string.IsNullOrWhiteSpace(musica) || string.IsNullOrWhiteSpace(artista)
+                ? null
+                : settings.LyricsProvider == "vagalume"
+                    ? $"https://www.vagalume.com.br/search.php?q={Uri.EscapeDataString($"{musica} {artista}")}"
+                    : BuildCifraClubUrl(musica, artista);
+        }
+
+        private static (string Music, string Artist) GetSavedSearchMetadata(string fileName)
+        {
+            var name = Path.GetFileNameWithoutExtension(fileName);
+            if (!name.StartsWith("pesquisa-", StringComparison.OrdinalIgnoreCase)) return (string.Empty, string.Empty);
+            var title = name["pesquisa-".Length..];
+            var suffix = title.LastIndexOf('-');
+            if (suffix > 0 && Guid.TryParseExact(title[(suffix + 1)..], "N", out _)) title = title[..suffix];
+            var separator = title.LastIndexOf(" - ", StringComparison.Ordinal);
+            return separator > 0
+                ? (title[..separator].Replace('-', ' '), title[(separator + 3)..].Replace('-', ' '))
+                : (title.Replace('-', ' '), string.Empty);
+        }
 
         private string? ResolveOutputDirectory(string relativePath)
         {
@@ -228,7 +455,7 @@ namespace AudioSeparatorApp.Controllers
                     StartTime = "00:00:00",
                     EndTime = "00:05:00"
                 });
-                ViewBag.SourceUrl = $"/uploads/{Uri.EscapeDataString(source)}";
+                ViewBag.SourceUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = source });
             }
             return View(model);
         }
@@ -242,7 +469,7 @@ namespace AudioSeparatorApp.Controllers
             var existingSource = model.Segments.FirstOrDefault(segment => !string.IsNullOrWhiteSpace(segment.ExistingFileName))?.ExistingFileName;
             if (ResolveOriginalAudio(existingSource) is not null)
             {
-                ViewBag.SourceUrl = $"/uploads/{Uri.EscapeDataString(existingSource!)}";
+                ViewBag.SourceUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = existingSource });
             }
             if (model.Segments.Count is < 1 or > 30)
             {
@@ -252,11 +479,17 @@ namespace AudioSeparatorApp.Controllers
 
             var tempDirectory = Path.Combine(Path.GetTempPath(), "AudioSeparatorApp", "editor", Guid.NewGuid().ToString("N"));
             var outputId = Guid.NewGuid().ToString("N");
-            var outputDirectory = Path.Combine(_env.WebRootPath, "outputs", "edited", outputId);
+            var outputFileName = $"repertorio-editado-{outputId}.mp3";
+            var outputPath = Path.Combine(GetAudioLibraryDirectory(), outputFileName);
             Directory.CreateDirectory(tempDirectory);
+            Directory.CreateDirectory(GetAudioLibraryDirectory());
             var inputPaths = new List<string>();
             var startTimes = new List<TimeSpan>();
             var endTimes = new List<TimeSpan>();
+            var timelineStarts = new List<TimeSpan>();
+            var trackNumbers = new List<int>();
+            var volumePercentages = new List<int>();
+            var silencedSegments = new List<bool>();
             try
             {
                 var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -285,6 +518,11 @@ namespace AudioSeparatorApp.Controllers
                     {
                         throw new InvalidOperationException($"Os tempos do trecho {index + 1} são inválidos ou ultrapassam 2 horas.");
                     }
+                    if (!TryParseEditorTime(segment.TimelineStartTime, out var timelineStart) || timelineStart < TimeSpan.Zero
+                        || segment.TrackNumber is < 1 or > 4 || segment.VolumePercent is < 0 or > 100)
+                    {
+                        throw new InvalidOperationException($"Confira a posição, faixa (1 a 4) e volume (0 a 100%) do trecho {index + 1}.");
+                    }
 
                     var inputPath = existingPath ?? Path.Combine(tempDirectory, $"segment-{index:D2}{extension}");
                     if (hasUpload)
@@ -295,18 +533,22 @@ namespace AudioSeparatorApp.Controllers
                     inputPaths.Add(inputPath);
                     startTimes.Add(start);
                     endTimes.Add(end);
+                    timelineStarts.Add(timelineStart);
+                    trackNumbers.Add(segment.TrackNumber);
+                    volumePercentages.Add(segment.VolumePercent);
+                    silencedSegments.Add(segment.IsSilenced);
                 }
 
-                await _audioService.BuildRepertoireAsync(inputPaths, startTimes, endTimes, Path.Combine(outputDirectory, "repertorio.mp3"));
-                ViewBag.ResultUrl = $"/outputs/edited/{outputId}/repertorio.mp3";
+                await _audioService.BuildRepertoireAsync(inputPaths, startTimes, endTimes, timelineStarts, trackNumbers, volumePercentages, silencedSegments, outputPath);
+                ViewBag.ResultUrl = Url.Action(nameof(LibraryAudio), "Audio", new { fileName = outputFileName });
                 ViewBag.ResultId = outputId;
                 return View(model);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
             {
-                if (Directory.Exists(outputDirectory))
+                if (System.IO.File.Exists(outputPath))
                 {
-                    Directory.Delete(outputDirectory, recursive: true);
+                    System.IO.File.Delete(outputPath);
                 }
                 TempData["Error"] = $"Não foi possível montar o repertório: {ex.Message}";
                 return View(model);
@@ -327,13 +569,17 @@ namespace AudioSeparatorApp.Controllers
             {
                 return BadRequest();
             }
-            var editedRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited"));
-            var filePath = Path.GetFullPath(Path.Combine(editedRoot, id, "repertorio.mp3"));
-            if (!filePath.StartsWith(editedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(filePath))
+            var libraryFileName = $"repertorio-editado-{id}.mp3";
+            var libraryPath = Path.GetFullPath(Path.Combine(GetAudioLibraryDirectory(), libraryFileName));
+            if (IsFileInDirectory(libraryPath, Path.GetFullPath(GetAudioLibraryDirectory())) && System.IO.File.Exists(libraryPath))
             {
-                return NotFound();
+                return PhysicalFile(libraryPath, "audio/mpeg", "repertorio-editado.mp3");
             }
-            return PhysicalFile(filePath, "audio/mpeg", "repertorio.mp3");
+
+            var editedRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited"));
+            var legacyPath = Path.GetFullPath(Path.Combine(editedRoot, id, "repertorio.mp3"));
+            if (!IsFileInDirectory(legacyPath, editedRoot) || !System.IO.File.Exists(legacyPath)) return NotFound();
+            return PhysicalFile(legacyPath, "audio/mpeg", "repertorio-editado.mp3");
         }
 
         private string? ResolveOriginalAudio(string? fileName)
@@ -343,14 +589,79 @@ namespace AudioSeparatorApp.Controllers
                 return null;
             }
 
-            var uploadsRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "uploads"));
-            var filePath = Path.GetFullPath(Path.Combine(uploadsRoot, fileName));
-            var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
-            return filePath.StartsWith(uploadsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                && supportedExtensions.Contains(Path.GetExtension(fileName))
-                && System.IO.File.Exists(filePath) ? filePath : null;
+            if (TryParseEditedAudioKey(fileName, out var editedId))
+            {
+                var editedRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "outputs", "edited"));
+                var editedPath = Path.GetFullPath(Path.Combine(editedRoot, editedId, "repertorio.mp3"));
+                return IsFileInDirectory(editedPath, editedRoot) && System.IO.File.Exists(editedPath) ? editedPath : null;
+            }
+
+            if (!SupportedAudioExtensions.Contains(Path.GetExtension(fileName))) return null;
+            foreach (var root in new[] { GetAudioLibraryDirectory(), Path.Combine(_env.WebRootPath, "uploads") })
+            {
+                var fullRoot = Path.GetFullPath(root);
+                var filePath = Path.GetFullPath(Path.Combine(fullRoot, fileName));
+                if (IsFileInDirectory(filePath, fullRoot) && System.IO.File.Exists(filePath)) return filePath;
+            }
+            return null;
         }
+
+        private string GetAudioLibraryDirectory()
+        {
+            var baseDirectory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(baseDirectory)) baseDirectory = _env.ContentRootPath;
+            return Path.Combine(baseDirectory, "AudioSeparatorApp", "AudioLibrary");
+        }
+
+        private static bool IsFileInDirectory(string filePath, string directory) =>
+            filePath.StartsWith(Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+        private static bool TryParseEditedAudioKey(string? fileName, out string id)
+        {
+            id = string.Empty;
+            const string prefix = "edited-";
+            if (fileName is null || !fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                !fileName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return false;
+            var candidate = fileName[prefix.Length..^4];
+            if (!Guid.TryParseExact(candidate, "N", out _)) return false;
+            id = candidate;
+            return true;
+        }
+
+        private static string GetAudioDisplayName(string fileName, DateTime modifiedUtc)
+        {
+            var name = Path.GetFileNameWithoutExtension(fileName);
+            if (name.StartsWith("pesquisa-", StringComparison.OrdinalIgnoreCase))
+            {
+                var suffix = name.LastIndexOf('-');
+                var title = suffix > 9 && Guid.TryParseExact(name[(suffix + 1)..], "N", out _) ? name[9..suffix] : name[9..];
+                return $"Pesquisa — {title.Replace('-', ' ')}";
+            }
+            if (Guid.TryParseExact(name, "N", out _)) return $"Áudio salvo — {modifiedUtc.ToLocalTime():g}";
+            if (name.StartsWith("repertorio-editado-", StringComparison.OrdinalIgnoreCase)) return $"Mixagem editada — {modifiedUtc.ToLocalTime():g}";
+            return name;
+        }
+
+        private static string MakeSafeAudioTitle(string title)
+        {
+            var safeTitle = Regex.Replace(title, @"[^\p{L}\p{N} _-]+", " ");
+            safeTitle = Regex.Replace(safeTitle, @"\s+", " ").Trim(' ', '.', '-');
+            if (safeTitle.Length > 80) safeTitle = safeTitle[..80].TrimEnd(' ', '.', '-');
+            return string.IsNullOrWhiteSpace(safeTitle) ? "audio" : safeTitle;
+        }
+
+        private static string GetAudioContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".m4a" => "audio/mp4",
+            ".mp4" => "video/mp4",
+            ".webm" => "audio/webm",
+            _ => "application/octet-stream"
+        };
+
+        private static readonly HashSet<string> SupportedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+            { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".webm" };
 
         private static bool TryParseEditorTime(string value, out TimeSpan result) =>
             TimeSpan.TryParseExact(value, [@"h\:mm\:ss", @"hh\:mm\:ss"], CultureInfo.InvariantCulture, out result);
@@ -380,7 +691,7 @@ namespace AudioSeparatorApp.Controllers
                 return RedirectToAction("Upload");
             }
 
-            var uploadsPath = Path.Combine(_env.WebRootPath, "uploads");
+            var uploadsPath = GetAudioLibraryDirectory();
             Directory.CreateDirectory(uploadsPath);
             var savedName = $"{Guid.NewGuid():N}{extension}";
             var savedPath = Path.Combine(uploadsPath, savedName);

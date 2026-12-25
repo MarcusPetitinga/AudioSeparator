@@ -22,6 +22,12 @@ New-Item -ItemType Directory -Path $appDirectory -Force | Out-Null
 dotnet publish $project --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output $appDirectory
 if ($LASTEXITCODE -ne 0) { throw 'A publicação do aplicativo Desktop falhou.' }
 
+foreach ($relativePath in @('wwwroot\uploads', 'wwwroot\outputs')) {
+    $volatileDirectory = Join-Path $appDirectory $relativePath
+    if (Test-Path -LiteralPath $volatileDirectory) { Remove-Item -LiteralPath $volatileDirectory -Recurse -Force }
+    New-Item -ItemType Directory -Path $volatileDirectory -Force | Out-Null
+}
+
 $separatorSource = Join-Path $root 'AudioSeparatorApp\Python\separate.py'
 $separatorDestination = Join-Path $appDirectory 'Python'
 if (-not (Test-Path -LiteralPath $separatorSource)) { throw "Script de separação não encontrado: $separatorSource" }
@@ -99,6 +105,30 @@ try {
     if (-not (Test-Path -LiteralPath $stagedExe)) { throw 'The desktop executable was not extracted.' }
     $stagedYtDlp = Join-Path $staging 'YPT\yt-dlp.exe'
     if (-not (Test-Path -LiteralPath $stagedYtDlp)) { throw 'yt-dlp was not extracted. The existing installation was left unchanged.' }
+
+    $audioLibrary = Join-Path $env:LOCALAPPDATA 'AudioSeparatorApp\AudioLibrary'
+    New-Item -ItemType Directory -Path $audioLibrary -Force | Out-Null
+    $legacyUploads = Join-Path $install 'wwwroot\uploads'
+    $audioExtensions = @('.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.wma', '.mp4', '.mkv', '.webm')
+    if (Test-Path -LiteralPath $legacyUploads) {
+        foreach ($audioFile in Get-ChildItem -LiteralPath $legacyUploads -File) {
+            if ($audioExtensions -contains $audioFile.Extension.ToLowerInvariant()) {
+                $destination = Join-Path $audioLibrary $audioFile.Name
+                if (-not (Test-Path -LiteralPath $destination)) { Copy-Item -LiteralPath $audioFile.FullName -Destination $destination }
+            }
+        }
+    }
+    $legacyEdited = Join-Path $install 'wwwroot\outputs\edited'
+    if (Test-Path -LiteralPath $legacyEdited) {
+        foreach ($directory in Get-ChildItem -LiteralPath $legacyEdited -Directory) {
+            $id = $directory.Name
+            $legacyMix = Join-Path $directory.FullName 'repertorio.mp3'
+            if ($id -match '^[0-9a-fA-F]{32}$' -and (Test-Path -LiteralPath $legacyMix)) {
+                $destination = Join-Path $audioLibrary "repertorio-editado-$id.mp3"
+                if (-not (Test-Path -LiteralPath $destination)) { Copy-Item -LiteralPath $legacyMix -Destination $destination }
+            }
+        }
+    }
 
     if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction Stop }
     Move-Item -LiteralPath $staging -Destination $install

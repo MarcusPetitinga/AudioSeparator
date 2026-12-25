@@ -21,12 +21,13 @@ public sealed class DemucsSeparationService
     public Task<SeparationResult> SeparateWavAsync(
         string inputPath,
         IProgress<double>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool fastMode = true)
     {
-        return Task.Run(() => SeparateWav(inputPath, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => SeparateWav(inputPath, progress, cancellationToken, fastMode), cancellationToken);
     }
 
-    private static SeparationResult SeparateWav(string inputPath, IProgress<double>? progress, CancellationToken cancellationToken)
+    private static SeparationResult SeparateWav(string inputPath, IProgress<double>? progress, CancellationToken cancellationToken, bool fastMode)
     {
         if (!File.Exists(inputPath))
         {
@@ -59,7 +60,7 @@ public sealed class DemucsSeparationService
             var writers = SourceNames.Select(name => new PcmWavWriter(Path.Combine(outputDirectory, $"{name}.wav"))).ToArray();
             try
             {
-                var overlap = SegmentLength / 4;
+                var overlap = fastMode ? SegmentLength / 10 : SegmentLength / 4;
                 var hop = SegmentLength - overlap;
                 var chunkCount = totalSamples <= SegmentLength ? 1 : (int)Math.Ceiling((totalSamples - SegmentLength) / (double)hop) + 1;
                 var merger = new SegmentMerger(writers, SegmentLength, hop);

@@ -1,0 +1,25 @@
+@model AudioSeparatorApp.Models.AudioAppSettings
+@{
+    ViewData["Title"] = "Configurações";
+}
+
+<h2 class="mb-3">Configurações</h2>
+<p>As preferências são salvas neste computador e usadas nas próximas pesquisas e separações.</p>
+<form asp-action="Settings" method="post" class="card bg-dark border-secondary p-3">
+    @Html.AntiForgeryToken()
+    <div class="mb-3">
+        <label for="lyricsProvider" class="form-label">Provedor de cifras/letras</label>
+        <select id="lyricsProvider" name="lyricsProvider" class="form-select">
+            <option value="cifraclub" selected="@(Model.LyricsProvider == "cifraclub")">Cifra Club</option>
+            <option value="vagalume" selected="@(Model.LyricsProvider == "vagalume")">Vagalume</option>
+        </select>
+        <div class="form-text text-light">A pesquisa abre o resultado no site escolhido. Disponibilidade de letra, acordes e download depende do próprio provedor.</div>
+    </div>
+    <div class="form-check mb-3">
+        <input id="fastSeparation" name="fastSeparation" type="checkbox" value="true" class="form-check-input" checked="@(Model.FastSeparation)" />
+        <input name="fastSeparation" type="hidden" value="false" />
+        <label for="fastSeparation" class="form-check-label">Priorizar rapidez na separação</label>
+        <div class="form-text text-light">Usa zero variações do modelo e menor sobreposição. A GPU CUDA é detectada automaticamente quando o PyTorch instalado oferece suporte; caso contrário, usa CPU. Desmarque para priorizar qualidade.</div>
+    </div>
+    <button type="submit" class="btn btn-primary">Salvar configurações</button>
+</form>

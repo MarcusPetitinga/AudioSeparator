@@ -2,7 +2,7 @@ using System.Text;
 
 namespace AudioSeparator.Mobile.Services;
 
-public sealed record AudioEditSegment(string FilePath, TimeSpan StartTime, TimeSpan EndTime);
+public sealed record AudioEditSegment(string FilePath, TimeSpan StartTime, TimeSpan EndTime, bool IsSilenced = false, int VolumePercent = 100);
 
 public sealed class MobileAudioEditorService
 {
@@ -21,16 +21,20 @@ public sealed class MobileAudioEditorService
         return reader.GetWaveformPeaks(bucketCount);
     }
 
-    public Task<string> JoinSegmentsAsync(IReadOnlyList<AudioEditSegment> segments, CancellationToken cancellationToken)
+    public Task<string> JoinSegmentsAsync(IReadOnlyList<AudioEditSegment> segments, CancellationToken cancellationToken, bool isPreview = false)
     {
-        return Task.Run(() => JoinSegments(segments, cancellationToken), cancellationToken);
+        return Task.Run(() => JoinSegments(segments, cancellationToken, isPreview), cancellationToken);
     }
 
-    private static string JoinSegments(IReadOnlyList<AudioEditSegment> segments, CancellationToken cancellationToken)
+    private static string JoinSegments(IReadOnlyList<AudioEditSegment> segments, CancellationToken cancellationToken, bool isPreview)
     {
         if (segments.Count == 0)
         {
             throw new InvalidOperationException("Adicione pelo menos um trecho de áudio.");
+        }
+        if (segments.Any(segment => segment.VolumePercent is < 0 or > 100))
+        {
+            throw new InvalidOperationException("O volume de cada trecho deve estar entre 0 e 100%.");
         }
 
         var totalDuration = segments.Aggregate(TimeSpan.Zero, (total, segment) => total + segment.EndTime - segment.StartTime);
@@ -39,7 +43,9 @@ public sealed class MobileAudioEditorService
             throw new InvalidOperationException("A duração total do repertório deve ser maior que zero e não ultrapassar 2 horas.");
         }
 
-        var outputDirectory = Path.Combine(FileSystem.AppDataDirectory, "audio-editor");
+        var outputDirectory = isPreview
+            ? Path.Combine(FileSystem.CacheDirectory, "audio-editor", "previews")
+            : Path.Combine(FileSystem.AppDataDirectory, "audio-editor", "exports");
         Directory.CreateDirectory(outputDirectory);
         var outputPath = Path.Combine(outputDirectory, $"repertorio-{Guid.NewGuid():N}.wav");
         try
@@ -66,7 +72,22 @@ public sealed class MobileAudioEditorService
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var frameCount = (int)Math.Min(BufferFrames, outputFrames - writtenFrames);
-                    reader.ReadResampledStereo(sourceStartFrame, writtenFrames, frameCount, samples);
+                    if (segment.IsSilenced)
+                    {
+                        Array.Clear(samples, 0, frameCount * 2);
+                    }
+                    else
+                    {
+                        reader.ReadResampledStereo(sourceStartFrame, writtenFrames, frameCount, samples);
+                        if (segment.VolumePercent < 100)
+                        {
+                            var gain = segment.VolumePercent / 100f;
+                            for (var index = 0; index < frameCount * 2; index++)
+                            {
+                                samples[index] = (short)Math.Round(samples[index] * gain);
+                            }
+                        }
+                    }
                     for (var index = 0; index < frameCount * 2; index++)
                     {
                         writer.Write(samples[index]);

@@ -23,9 +23,11 @@ public sealed class AudioEditorPage : ContentPage
         BackgroundColor = Color.FromArgb("#121212");
         var addButton = new Button { Text = "Adicionar músicas ou gravações" };
         addButton.Clicked += AddFilesAsync;
-        _buildButton = new Button { Text = "Cortar e montar repertório", BackgroundColor = Color.FromArgb("#00c4cc"), TextColor = Colors.Black };
+        var libraryButton = new Button { Text = "Abrir áudio salvo / editar mixagem anterior" };
+        libraryButton.Clicked += ShowSavedAudioLibraryAsync;
+        _buildButton = new Button { Text = "▶ Gerar prévia da mixagem", BackgroundColor = Color.FromArgb("#00c4cc"), TextColor = Colors.Black };
         _buildButton.Clicked += BuildRepertoireAsync;
-        _previewButton = new Button { Text = "Ouvir repertório", IsVisible = false };
+        _previewButton = new Button { Text = "▶ Ouvir mixagem pronta", IsVisible = false };
         _previewButton.Clicked += PreviewRepertoireAsync;
         _exportButton = new Button { Text = "Exportar para Downloads", IsVisible = false, IsEnabled = false };
         _exportButton.Clicked += ExportRepertoireAsync;
@@ -39,8 +41,9 @@ public sealed class AudioEditorPage : ContentPage
                 Children =
                 {
                     new Label { Text = "Editor de áudio e repertório", FontSize = 25, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#00c4cc") },
-                    new Label { Text = "Arraste na forma de onda para selecionar o corte. Arraste o botão de cada trecho para mudar a ordem e juntar as músicas em um WAV de até 2 horas.", TextColor = Colors.LightGray },
+                    new Label { Text = "1. Adicione ou abra um áudio salvo.  2. Arraste na onda para escolher o trecho e toque em Ouvir trecho.  3. Ajuste volume/ordem, gere a prévia completa e só então exporte.", TextColor = Colors.LightGray, LineBreakMode = LineBreakMode.WordWrap },
                     addButton,
+                    libraryButton,
                     _segmentsLayout,
                     _buildButton,
                     _previewButton,
@@ -73,7 +76,7 @@ public sealed class AudioEditorPage : ContentPage
             {
                 _statusLabel.Text = $"Preparando {selectedFile.FileName}...";
                 convertedPath = await AudioInputService.CopyToWavAsync(selectedFile, CancellationToken.None);
-                savedPath = Path.Combine(inputDirectory, $"{Guid.NewGuid():N}.wav");
+                savedPath = Path.Combine(inputDirectory, $"{GetSafeFileStem(selectedFile.FileName)}-{Guid.NewGuid():N}.wav");
                 await using (var source = File.OpenRead(convertedPath))
                 await using (var destination = File.Create(savedPath))
                 {
@@ -104,6 +107,85 @@ public sealed class AudioEditorPage : ContentPage
         UpdateExportButtons();
     }
 
+    private async void ShowSavedAudioLibraryAsync(object? sender, EventArgs e)
+    {
+        try
+        {
+            var entries = GetSavedAudioEntries();
+            if (entries.Count == 0)
+            {
+                await DisplayAlertAsync("Biblioteca vazia", "Áudios escolhidos e mixagens editadas serão salvos aqui para reutilização.", "OK");
+                return;
+            }
+
+            var labels = entries.Select(entry => entry.Name).ToArray();
+            var selectedLabel = await DisplayActionSheetAsync("Escolha um áudio salvo", "Cancelar", null, labels);
+            if (selectedLabel is null or "Cancelar" || !entries.Any(entry => entry.Name == selectedLabel)) return;
+            var selected = entries.First(entry => entry.Name == selectedLabel);
+            var action = await DisplayActionSheetAsync(selected.Name, "Cancelar", null, "Adicionar ao editor", "Excluir áudio salvo");
+            if (action == "Adicionar ao editor")
+            {
+                var duration = _editorService.GetDuration(selected.Path);
+                var waveformPeaks = await Task.Run(() => _editorService.GetWaveformPeaks(selected.Path));
+                AddSegment(selected.Path, selected.Name, duration, waveformPeaks);
+                _currentOutputPath = null;
+                _statusLabel.Text = $"{selected.Name} carregado da biblioteca para nova edição.";
+                UpdateExportButtons();
+                return;
+            }
+            if (action != "Excluir áudio salvo") return;
+            if (_segments.Any(segment => string.Equals(Path.GetFullPath(segment.Path), Path.GetFullPath(selected.Path), StringComparison.OrdinalIgnoreCase)))
+            {
+                await DisplayAlertAsync("Áudio em uso", "Remova este áudio dos trechos do editor antes de excluí-lo da biblioteca.", "OK");
+                return;
+            }
+            var confirmed = await DisplayAlertAsync("Excluir áudio salvo", $"Excluir permanentemente \"{selected.Name}\"?", "Excluir", "Cancelar");
+            if (!confirmed) return;
+            File.Delete(selected.Path);
+            _statusLabel.Text = $"Áudio excluído da biblioteca: {selected.Name}";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
+        {
+            _statusLabel.Text = $"Não foi possível abrir ou excluir o áudio salvo: {ex.Message}";
+            await DisplayAlertAsync("Falha na biblioteca de áudios", ex.Message, "OK");
+        }
+    }
+
+    private static List<(string Path, string Name)> GetSavedAudioEntries()
+    {
+        var root = Path.Combine(FileSystem.AppDataDirectory, "audio-editor");
+        var directories = new[] { Path.Combine(root, "inputs"), Path.Combine(root, "exports") };
+        var entries = new List<(string Path, string Name)>();
+        foreach (var directory in directories.Where(Directory.Exists))
+        {
+            entries.AddRange(Directory.GetFiles(directory, "*.wav").Select(path => (path, GetSavedAudioName(path))));
+        }
+        if (Directory.Exists(root))
+        {
+            entries.AddRange(Directory.GetFiles(root, "repertorio-*.wav").Select(path => (path, GetSavedAudioName(path))));
+        }
+        return entries.OrderByDescending(entry => File.GetLastWriteTimeUtc(entry.Path)).ToList();
+    }
+
+    private static string GetSavedAudioName(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        var modified = File.GetLastWriteTime(path).ToString("g", CultureInfo.CurrentCulture);
+        if (name.StartsWith("repertorio-", StringComparison.OrdinalIgnoreCase)) return $"Mixagem editada — {modified}";
+        var separator = name.LastIndexOf('-');
+        if (separator > 0 && Guid.TryParseExact(name[(separator + 1)..], "N", out _)) name = name[..separator];
+        return $"Áudio original — {name} ({modified})";
+    }
+
+    private static string GetSafeFileStem(string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var invalidCharacters = Path.GetInvalidFileNameChars().ToHashSet();
+        var safeStem = new string(stem.Select(character => char.IsControl(character) || invalidCharacters.Contains(character) ? '-' : character).ToArray()).Trim(' ', '.');
+        if (safeStem.Length > 80) safeStem = safeStem[..80].TrimEnd(' ', '.');
+        return string.IsNullOrWhiteSpace(safeStem) ? "audio" : safeStem;
+    }
+
     private void AddSegment(string path, string name, TimeSpan duration, float[] waveformPeaks)
     {
         var startEntry = new Entry { Text = "00:00:00", Keyboard = Keyboard.Text, Placeholder = "HH:MM:SS", TextColor = Colors.White };
@@ -111,6 +193,22 @@ public sealed class AudioEditorPage : ContentPage
         var waveform = new WaveformDrawable(waveformPeaks, duration.TotalSeconds);
         var timeline = new GraphicsView { Drawable = waveform, HeightRequest = 92, HorizontalOptions = LayoutOptions.Fill };
         var segment = new SegmentInput(path, name, duration, startEntry, endEntry, waveform, timeline);
+        var silenceSelection = new CheckBox();
+        segment.SilenceSelection = silenceSelection;
+        var volumeLabel = new Label { Text = "Volume do trecho: 100%", TextColor = Colors.White };
+        var volumeSlider = new Slider { Minimum = 0, Maximum = 100, Value = 100 };
+        segment.VolumeSlider = volumeSlider;
+        volumeSlider.ValueChanged += (_, args) =>
+        {
+            volumeLabel.Text = $"Volume do trecho: {Math.Round(args.NewValue / 5) * 5:0}%";
+            _currentOutputPath = null;
+            UpdateExportButtons();
+        };
+        silenceSelection.CheckedChanged += (_, _) =>
+        {
+            _currentOutputPath = null;
+            UpdateExportButtons();
+        };
         startEntry.TextChanged += (sender, args) => { InvalidateOutput(sender, args); UpdateWaveform(segment); };
         endEntry.TextChanged += (sender, args) => { InvalidateOutput(sender, args); UpdateWaveform(segment); };
         timeline.StartInteraction += (_, args) =>
@@ -135,29 +233,18 @@ public sealed class AudioEditorPage : ContentPage
             segment.IsSelecting = false;
         };
 
-        var moveUpButton = new Button { Text = "↑" };
+        var moveUpButton = new Button { Text = "↑ Subir trecho" };
         moveUpButton.Clicked += (_, _) => MoveSegment(segment, -1);
-        var moveDownButton = new Button { Text = "↓" };
+        var moveDownButton = new Button { Text = "↓ Descer trecho" };
         moveDownButton.Clicked += (_, _) => MoveSegment(segment, 1);
-        var dragHandle = new Button { Text = "⠿ Arraste para ordenar" };
-        var dragGesture = new PanGestureRecognizer();
-        dragGesture.PanUpdated += (_, args) =>
-        {
-            if (args.StatusType != GestureStatus.Completed || Math.Abs(args.TotalY) < 30) return;
-            var stepHeight = Math.Max(120, segment.Card.Height + 12);
-            var steps = Math.Max(1, (int)Math.Round(Math.Abs(args.TotalY) / stepHeight));
-            MoveSegmentTo(segment, _segments.IndexOf(segment) + Math.Sign(args.TotalY) * steps);
-        };
-        dragHandle.GestureRecognizers.Add(dragGesture);
 
-        var removeButton = new Button { Text = "Remover" };
+        var removeButton = new Button { Text = "Remover trecho" };
         removeButton.Clicked += (_, _) =>
         {
             _segments.Remove(segment);
             _segmentsLayout.Children.Remove(segment.Card);
             _currentOutputPath = null;
-            if (File.Exists(segment.Path)) File.Delete(segment.Path);
-            _statusLabel.Text = $"{_segments.Count} trecho(s) na lista.";
+            _statusLabel.Text = $"{_segments.Count} trecho(s) na lista. O áudio original continua salvo na biblioteca.";
             UpdateExportButtons();
         };
         var card = new Border
@@ -175,7 +262,11 @@ public sealed class AudioEditorPage : ContentPage
                     timeline,
                     new Label { Text = "Arraste sobre a forma de onda para selecionar o início e o fim do corte.", TextColor = Colors.LightGray, FontSize = 12 },
                     new HorizontalStackLayout { Spacing = 8, Children = { new Label { Text = "Início", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center }, startEntry, new Label { Text = "Fim", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center }, endEntry } },
-                    new HorizontalStackLayout { Spacing = 8, Children = { dragHandle, moveUpButton, moveDownButton, removeButton } }
+                    CreatePreviewButton(segment),
+                    new HorizontalStackLayout { Spacing = 8, Children = { silenceSelection, new Label { Text = "Silenciar este trecho", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center } } },
+                    volumeLabel,
+                    volumeSlider,
+                    new HorizontalStackLayout { Spacing = 8, Children = { moveUpButton, moveDownButton, removeButton } }
                 }
             }
         };
@@ -183,6 +274,38 @@ public sealed class AudioEditorPage : ContentPage
         _segments.Add(segment);
         _segmentsLayout.Children.Add(card);
         UpdateWaveform(segment);
+    }
+
+    private Button CreatePreviewButton(SegmentInput segment)
+    {
+        var button = new Button { Text = "Ouvir trecho selecionado" };
+        button.Clicked += async (_, _) => await PreviewSelectionAsync(segment);
+        return button;
+    }
+
+    private async Task PreviewSelectionAsync(SegmentInput segment)
+    {
+        if (!TryParseTime(segment.StartEntry.Text, out var start) || !TryParseTime(segment.EndEntry.Text, out var end) || start < TimeSpan.Zero || end <= start || end > segment.Duration)
+        {
+            await DisplayAlertAsync("Trecho inválido", "Informe um início e fim válidos antes de ouvir a seleção.", "OK");
+            return;
+        }
+
+        try
+        {
+            _statusLabel.Text = $"Preparando prévia de {segment.Name}...";
+            var previewPath = await _editorService.JoinSegmentsAsync([new AudioEditSegment(segment.Path, start, end, VolumePercent: (int)Math.Round(segment.VolumeSlider.Value / 5) * 5)], CancellationToken.None, isPreview: true);
+            if (!await Launcher.Default.OpenAsync(new OpenFileRequest("Prévia do trecho", new ReadOnlyFile(previewPath))))
+            {
+                throw new InvalidOperationException("Não foi encontrado um reprodutor de áudio compatível neste aparelho.");
+            }
+            _statusLabel.Text = "Prévia do trecho aberta no reprodutor do aparelho.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or Java.Lang.RuntimeException)
+        {
+            _statusLabel.Text = $"Não foi possível reproduzir o trecho: {ex.Message}";
+            await DisplayAlertAsync("Falha na prévia", ex.Message, "OK");
+        }
     }
 
     private void MoveSegment(SegmentInput segment, int offset) => MoveSegmentTo(segment, _segments.IndexOf(segment) + offset);
@@ -245,7 +368,7 @@ public sealed class AudioEditorPage : ContentPage
                 await DisplayAlertAsync("Tempo inválido", $"Informe início e fim de {segment.Name} no formato HH:MM:SS.", "OK");
                 return;
             }
-            editSegments.Add(new AudioEditSegment(segment.Path, start, end));
+            editSegments.Add(new AudioEditSegment(segment.Path, start, end, segment.SilenceSelection.IsChecked, (int)Math.Round(segment.VolumeSlider.Value / 5) * 5));
         }
 
         _buildButton.IsEnabled = false;
@@ -389,6 +512,8 @@ public sealed class AudioEditorPage : ContentPage
         public Entry EndEntry { get; } = endEntry;
         public WaveformDrawable Waveform { get; } = waveform;
         public GraphicsView Timeline { get; } = timeline;
+        public CheckBox SilenceSelection { get; set; } = null!;
+        public Slider VolumeSlider { get; set; } = null!;
         public double SelectionAnchorSeconds { get; set; }
         public bool IsSelecting { get; set; }
         public Border Card { get; set; } = null!;

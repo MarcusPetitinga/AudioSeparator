@@ -1,7 +1,15 @@
 (() => {
     const segments = document.getElementById('segments');
     const template = document.getElementById('segmentTemplate');
-    const timeInputs = '.start-time, .end-time';
+    const projectTimeline = document.getElementById('projectTimeline');
+    const timeInputs = '.start-time, .end-time, .project-start';
+
+    function invalidateMixPreview() {
+        const preview = document.getElementById('mixPreview');
+        if (!preview || preview.classList.contains('d-none')) return;
+        preview.classList.add('d-none');
+        document.getElementById('mixPreviewStale').classList.remove('d-none');
+    }
 
     function formatTime(value) {
         const seconds = Math.max(0, Math.floor(value));
@@ -11,6 +19,53 @@
     function parseTime(value) {
         const parts = value.split(':').map(Number);
         return parts.length === 3 && parts.every(Number.isFinite) ? parts[0] * 3600 + parts[1] * 60 + parts[2] : 0;
+    }
+
+    function drawProjectTimeline() {
+        if (!projectTimeline) return;
+        const bounds = projectTimeline.getBoundingClientRect();
+        if (!bounds.width) return;
+        const ratio = window.devicePixelRatio || 1;
+        const height = 176;
+        projectTimeline.width = Math.round(bounds.width * ratio);
+        projectTimeline.height = Math.round(height * ratio);
+        const context = projectTimeline.getContext('2d');
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const cards = [...segments.querySelectorAll('.segment-card')];
+        const clipEnds = cards.map(card => parseTime(card.querySelector('.project-start').value) + Math.max(1, parseTime(card.querySelector('.end-time').value) - parseTime(card.querySelector('.start-time').value)));
+        const maxEnd = Math.max(60, ...clipEnds);
+        const scaleDuration = Math.min(7200, maxEnd);
+        const laneHeight = height / 4;
+        context.fillStyle = '#101820';
+        context.fillRect(0, 0, bounds.width, height);
+        for (let lane = 0; lane < 4; lane++) {
+            const y = lane * laneHeight;
+            context.fillStyle = lane % 2 ? '#202830' : '#26313a';
+            context.fillRect(0, y, bounds.width, laneHeight);
+            context.strokeStyle = '#58636d';
+            context.beginPath(); context.moveTo(0, y + laneHeight); context.lineTo(bounds.width, y + laneHeight); context.stroke();
+            context.fillStyle = '#d1dce3';
+            context.font = '12px Segoe UI';
+            context.fillText(`Faixa ${lane + 1}`, 6, y + 15);
+        }
+        cards.forEach((card, index) => {
+            const start = parseTime(card.querySelector('.project-start').value);
+            const sourceStart = parseTime(card.querySelector('.start-time').value);
+            const sourceEnd = parseTime(card.querySelector('.end-time').value);
+            const clipDuration = Math.max(1, sourceEnd - sourceStart);
+            const track = Math.max(1, Math.min(4, Number(card.querySelector('.track-number').value) || 1));
+            const x = start / scaleDuration * bounds.width;
+            const width = Math.max(4, clipDuration / scaleDuration * bounds.width);
+            const y = (track - 1) * laneHeight + 20;
+            context.fillStyle = card.dataset.silenced === 'true' ? '#b88424' : ['#00aab2', '#5a9bd4', '#78a85a', '#b37ac7'][index % 4];
+            context.fillRect(x, y, Math.max(4, Math.min(width, bounds.width - x)), laneHeight - 25);
+            context.fillStyle = '#fff';
+            context.font = '12px Segoe UI';
+            context.save();
+            context.beginPath(); context.rect(x, y, Math.max(0, bounds.width - x), laneHeight - 25); context.clip();
+            context.fillText(`Trecho ${index + 1} · ${formatTime(start)}`, x + 5, y + 17);
+            context.restore();
+        });
     }
 
     function drawTimeline(card) {
@@ -59,17 +114,37 @@
             card.querySelector('.existing-file').name = `Segments[${index}].ExistingFileName`;
             card.querySelector('.start-time').name = `Segments[${index}].StartTime`;
             card.querySelector('.end-time').name = `Segments[${index}].EndTime`;
+            card.querySelector('.project-start').name = `Segments[${index}].TimelineStartTime`;
+            card.querySelector('.track-number').name = `Segments[${index}].TrackNumber`;
+            card.querySelector('.clip-volume').name = `Segments[${index}].VolumePercent`;
+            card.querySelector('.clip-volume').id = `volume-${index}`;
+            card.querySelector('.clip-volume').previousElementSibling.htmlFor = `volume-${index}`;
+            card.querySelector('.segment-preview').volume = Number(card.querySelector('.clip-volume').value) / 100;
+            card.querySelector('.silenced-input').name = `Segments[${index}].IsSilenced`;
             card.querySelector('.remove-segment').disabled = cards.length === 1;
             card.querySelector('.move-up').disabled = index === 0;
             card.querySelector('.move-down').disabled = index === cards.length - 1;
             updatePreviewButtons(card, card.dataset.selectionPlaying === 'true');
             drawTimeline(card);
         });
+        drawProjectTimeline();
     }
 
     function updatePreviewButtons(card, isPlaying) {
-        card.querySelector('.play-selection').disabled = !card.querySelector('.segment-preview').src;
+        const hasPreview = Boolean(card.querySelector('.segment-preview').src);
+        const duration = Number(card.dataset.duration) || 0;
+        const start = parseTime(card.querySelector('.start-time').value);
+        const end = parseTime(card.querySelector('.end-time').value);
+        const clipStart = Number(card.dataset.clipStart) || 0;
+        const clipEnd = Number(card.dataset.clipEnd) || duration;
+        const validSelection = hasPreview && duration > 0 && start >= clipStart && end > start && end <= clipEnd;
+        card.querySelector('.play-selection').disabled = !validSelection;
         card.querySelector('.stop-selection').disabled = !isPlaying;
+        card.querySelector('.split-selection').disabled = !validSelection;
+        card.querySelector('.silence-selection').disabled = !validSelection;
+        card.querySelector('.delete-selection').disabled = !validSelection;
+        card.dataset.silenced = card.querySelector('.silenced-input').value;
+        card.classList.toggle('border-warning', card.dataset.silenced === 'true');
     }
 
     async function playSelection(card) {
@@ -95,23 +170,175 @@
     function setSelection(card, first, second) {
         const duration = Number(card.dataset.duration) || 0;
         if (!duration) return;
+        invalidateMixPreview();
         const preview = card.querySelector('.segment-preview');
         if (card.dataset.selectionPlaying === 'true') preview.pause();
-        let start = Math.max(0, Math.min(duration, Math.floor(Math.min(first, second))));
-        let end = Math.max(0, Math.min(duration, Math.floor(Math.max(first, second))));
+        const lowerBound = Number(card.dataset.clipStart) || 0;
+        const upperBound = Number(card.dataset.clipEnd) || duration;
+        let start = Math.max(lowerBound, Math.min(upperBound, Math.floor(Math.min(first, second))));
+        let end = Math.max(lowerBound, Math.min(upperBound, Math.floor(Math.max(first, second))));
         if (end <= start) {
             start = Math.max(0, Math.min(duration - 1, start));
             end = Math.min(duration, start + 1);
         }
         card.querySelector('.start-time').value = formatTime(start);
         card.querySelector('.end-time').value = formatTime(end);
+        updatePreviewButtons(card, false);
         drawTimeline(card);
+        drawProjectTimeline();
     }
 
-    document.getElementById('addSegment').addEventListener('click', () => {
-        segments.appendChild(template.content.firstElementChild.cloneNode(true));
+    function nextProjectStart() {
+        return Math.max(0, ...[...segments.querySelectorAll('.segment-card')].map(card =>
+            parseTime(card.querySelector('.project-start').value) + Math.max(0, parseTime(card.querySelector('.end-time').value) - parseTime(card.querySelector('.start-time').value))));
+    }
+
+    function addEmptySegment(projectStart = nextProjectStart()) {
+        const card = template.content.firstElementChild.cloneNode(true);
+        card.querySelector('.project-start').value = formatTime(projectStart);
+        segments.appendChild(card);
         renumberSegments();
-    });
+        return card;
+    }
+
+    document.getElementById('addSegment').addEventListener('click', () => { invalidateMixPreview(); addEmptySegment(); });
+
+    const audioLibraryModal = document.getElementById('audioLibraryModal');
+    const audioLibraryList = document.getElementById('audioLibraryList');
+
+    function addSavedAudio(entry) {
+        invalidateMixPreview();
+        const card = [...segments.querySelectorAll('.segment-card')].find(candidate =>
+            !candidate.querySelector('.existing-file').value && !candidate.querySelector('input[type="file"]').files.length) || addEmptySegment();
+        card.querySelector('.existing-file').value = entry.fileName;
+        card.querySelector('.segment-preview').src = entry.url;
+        initializePreview(card);
+        renumberSegments();
+        bootstrap.Modal.getOrCreateInstance(audioLibraryModal).hide();
+    }
+
+    async function refreshAudioLibrary() {
+        audioLibraryList.textContent = 'Carregando biblioteca...';
+        try {
+            const response = await fetch(audioLibraryModal.dataset.libraryUrl, { headers: { Accept: 'application/json' } });
+            if (!response.ok) throw new Error(`Falha ao carregar a biblioteca (${response.status}).`);
+            const entries = await response.json();
+            audioLibraryList.replaceChildren();
+            if (!entries.length) {
+                audioLibraryList.textContent = 'Ainda não há áudios salvos.';
+                return;
+            }
+
+            for (const entry of entries) {
+                const row = document.createElement('div');
+                row.className = 'border border-secondary rounded p-2';
+                row.setAttribute('role', 'listitem');
+                const title = document.createElement('div');
+                title.className = 'fw-semibold mb-2';
+                title.textContent = entry.name;
+                const actions = document.createElement('div');
+                actions.className = 'd-flex gap-2';
+                const openButton = document.createElement('button');
+                openButton.type = 'button';
+                openButton.className = 'btn btn-sm btn-info';
+                openButton.textContent = 'Adicionar ao editor';
+                openButton.addEventListener('click', () => addSavedAudio(entry));
+                const deleteButton = document.createElement('button');
+                deleteButton.type = 'button';
+                deleteButton.className = 'btn btn-sm btn-outline-danger';
+                deleteButton.textContent = 'Excluir';
+                deleteButton.disabled = [...segments.querySelectorAll('.existing-file')].some(input => input.value === entry.fileName);
+                deleteButton.title = deleteButton.disabled ? 'Remova este áudio dos trechos antes de excluí-lo.' : 'Excluir este áudio salvo';
+                deleteButton.addEventListener('click', async () => {
+                    if (!window.confirm(`Excluir "${entry.name}" da biblioteca?`)) return;
+                    try {
+                        const token = document.querySelector('#audioEditorForm input[name="__RequestVerificationToken"]')?.value;
+                        if (!token) throw new Error('Não foi possível validar a solicitação. Recarregue a página.');
+                        const body = new URLSearchParams({ fileName: entry.fileName, __RequestVerificationToken: token });
+                        const deleteResponse = await fetch(audioLibraryModal.dataset.deleteUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body
+                        });
+                        if (!deleteResponse.ok) {
+                            const responseBody = await deleteResponse.json().catch(() => null);
+                            throw new Error(responseBody?.detail || `Não foi possível excluir o áudio (${deleteResponse.status}).`);
+                        }
+                        row.remove();
+                        if (!audioLibraryList.querySelector('[role="listitem"]')) audioLibraryList.textContent = 'Ainda não há áudios salvos.';
+                    } catch (error) {
+                        const failure = document.createElement('div');
+                        failure.className = 'text-danger small mt-2';
+                        failure.setAttribute('role', 'alert');
+                        failure.textContent = error.message;
+                        row.append(failure);
+                    }
+                });
+                actions.append(openButton, deleteButton);
+                row.append(title, actions);
+                audioLibraryList.append(row);
+            }
+        } catch (error) {
+            audioLibraryList.textContent = `Não foi possível carregar a biblioteca: ${error.message}`;
+        }
+    }
+
+    audioLibraryModal.addEventListener('show.bs.modal', refreshAudioLibrary);
+
+    function cloneSegment(card, start, end, silenced, projectStart) {
+        const clone = template.content.firstElementChild.cloneNode(true);
+        const sourceFile = card.querySelector('input[type="file"]').files[0];
+        if (sourceFile) {
+            const transfer = new DataTransfer();
+            transfer.items.add(sourceFile);
+            clone.querySelector('input[type="file"]').files = transfer.files;
+            clone.__audioUrl = URL.createObjectURL(sourceFile);
+        }
+        clone.querySelector('.existing-file').value = card.querySelector('.existing-file').value;
+        clone.querySelector('.start-time').value = formatTime(start);
+        clone.querySelector('.end-time').value = formatTime(end);
+        clone.querySelector('.project-start').value = formatTime(projectStart);
+        clone.querySelector('.track-number').value = card.querySelector('.track-number').value;
+        clone.querySelector('.clip-volume').value = card.querySelector('.clip-volume').value;
+        clone.querySelector('.volume-value').textContent = `${clone.querySelector('.clip-volume').value}%`;
+        clone.querySelector('.silenced-input').value = silenced ? 'true' : 'false';
+        clone.dataset.duration = card.dataset.duration;
+        clone.dataset.clipStart = String(start);
+        clone.dataset.clipEnd = String(end);
+        clone.__waveformPeaks = card.__waveformPeaks;
+        const sourcePreview = card.querySelector('.segment-preview');
+        const preview = clone.querySelector('.segment-preview');
+        preview.src = clone.__audioUrl || sourcePreview.currentSrc || sourcePreview.src;
+        wirePreviewControls(clone);
+        preview.load();
+        return clone;
+    }
+
+    function replaceWithParts(card, parts) {
+        const insertionPoint = card.nextElementSibling;
+        const replacements = parts.map(part => cloneSegment(card, part.start, part.end, part.silenced, part.projectStart));
+        replacements.forEach(replacement => segments.insertBefore(replacement, insertionPoint));
+        if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
+        card.remove();
+        if (!segments.querySelector('.segment-card')) {
+            segments.appendChild(template.content.firstElementChild.cloneNode(true));
+        }
+        renumberSegments();
+    }
+
+    function selectionParts(card, includeSelected, silenceSelected) {
+        const clipStart = Number(card.dataset.clipStart) || 0;
+        const clipEnd = Number(card.dataset.clipEnd) || Number(card.dataset.duration) || 0;
+        const selectionStart = Math.max(clipStart, parseTime(card.querySelector('.start-time').value));
+        const selectionEnd = Math.min(clipEnd, parseTime(card.querySelector('.end-time').value));
+        const parts = [];
+        const timelineStart = parseTime(card.querySelector('.project-start').value);
+        const projectOffset = sourceTime => timelineStart + sourceTime - clipStart;
+        if (selectionStart > clipStart) parts.push({ start: clipStart, end: selectionStart, silenced: card.dataset.silenced === 'true', projectStart: projectOffset(clipStart) });
+        if (includeSelected && selectionEnd > selectionStart) parts.push({ start: selectionStart, end: selectionEnd, silenced: silenceSelected || card.dataset.silenced === 'true', projectStart: projectOffset(selectionStart) });
+        if (selectionEnd < clipEnd) parts.push({ start: selectionEnd, end: clipEnd, silenced: card.dataset.silenced === 'true', projectStart: projectOffset(selectionEnd) });
+        return parts;
+    }
 
     async function loadWaveform(card, file) {
         card.__waveformPeaks = null;
@@ -174,9 +401,12 @@
             const duration = Math.floor(preview.duration);
             if (!Number.isFinite(duration) || duration <= 0) return;
             card.dataset.duration = String(duration);
+            card.dataset.clipStart = '0';
+            card.dataset.clipEnd = String(duration);
             card.querySelector('.end-time').value = formatTime(duration);
             updatePreviewButtons(card, false);
             drawTimeline(card);
+            drawProjectTimeline();
         };
         preview.load();
         const help = card.querySelector('.waveform-help');
@@ -206,8 +436,12 @@
             const duration = Math.floor(preview.duration);
             if (!Number.isFinite(duration) || duration <= 0) return;
             card.dataset.duration = String(duration);
+            card.dataset.clipStart = '0';
+            card.dataset.clipEnd = String(duration);
             card.querySelector('.end-time').value = formatTime(duration);
+            updatePreviewButtons(card, false);
             drawTimeline(card);
+            drawProjectTimeline();
         };
         preview.load();
         await loadWaveform(card, file);
@@ -224,10 +458,19 @@
     });
 
     segments.addEventListener('input', event => {
+        invalidateMixPreview();
+        if (event.target.matches('.clip-volume')) {
+            event.target.closest('.segment-card').querySelector('.volume-value').textContent = `${event.target.value}%`;
+            const preview = event.target.closest('.segment-card').querySelector('.segment-preview');
+            preview.volume = Number(event.target.value) / 100;
+            return;
+        }
         if (!event.target.matches(timeInputs)) return;
         const card = event.target.closest('.segment-card');
         if (card.dataset.selectionPlaying === 'true') card.querySelector('.segment-preview').pause();
+        updatePreviewButtons(card, false);
         drawTimeline(card);
+        drawProjectTimeline();
     });
 
     segments.addEventListener('pointerdown', event => {
@@ -278,19 +521,89 @@
         const cards = [...segments.querySelectorAll('.segment-card')];
         segments.insertBefore(draggedCard, cards.indexOf(draggedCard) < cards.indexOf(target) ? target.nextElementSibling : target);
         draggedCard = null;
+        invalidateMixPreview();
         renumberSegments();
     });
     segments.addEventListener('dragend', () => { draggedCard = null; });
+    segments.addEventListener('dragover', event => {
+        if ([...(event.dataTransfer?.types || [])].includes('Files')) event.preventDefault();
+    });
+    segments.addEventListener('drop', event => {
+        const files = [...(event.dataTransfer?.files || [])].filter(file => file.type.startsWith('audio/') || /\.(mp3|wav|flac|m4a|aac|ogg|opus|wma|mp4|mkv|webm)$/i.test(file.name));
+        if (!files.length) return;
+        event.preventDefault();
+        files.forEach(file => {
+            const card = addEmptySegment();
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            card.querySelector('input[type="file"]').files = transfer.files;
+            card.querySelector('input[type="file"]').dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    });
+
+    let timelineDrag = null;
+    projectTimeline?.addEventListener('pointerdown', event => {
+        const bounds = projectTimeline.getBoundingClientRect();
+        const width = bounds.width;
+        if (!width) return;
+        const cards = [...segments.querySelectorAll('.segment-card')];
+        const clipEnds = cards.map(card => parseTime(card.querySelector('.project-start').value) + Math.max(1, parseTime(card.querySelector('.end-time').value) - parseTime(card.querySelector('.start-time').value)));
+        const maxEnd = Math.min(7200, Math.max(60, ...clipEnds));
+        const pointerTime = Math.max(0, Math.min(maxEnd, (event.clientX - bounds.left) / width * maxEnd));
+        const pointerTrack = Math.max(1, Math.min(4, Math.floor((event.clientY - bounds.top) / bounds.height * 4) + 1));
+        const hit = cards.map(card => ({
+            card,
+            start: parseTime(card.querySelector('.project-start').value),
+            end: parseTime(card.querySelector('.project-start').value) + Math.max(1, parseTime(card.querySelector('.end-time').value) - parseTime(card.querySelector('.start-time').value)),
+            track: Number(card.querySelector('.track-number').value)
+        })).reverse().find(clip => clip.track === pointerTrack && pointerTime >= clip.start && pointerTime <= clip.end);
+        if (!hit) return;
+        timelineDrag = { card: hit.card, offset: pointerTime - hit.start, duration: hit.end - hit.start, maxEnd };
+        projectTimeline.setPointerCapture(event.pointerId);
+        projectTimeline.style.cursor = 'grabbing';
+        event.preventDefault();
+    });
+    projectTimeline?.addEventListener('pointermove', event => {
+        if (!timelineDrag) return;
+        const bounds = projectTimeline.getBoundingClientRect();
+        const pointerTime = (event.clientX - bounds.left) / bounds.width * timelineDrag.maxEnd;
+        const start = Math.max(0, Math.min(timelineDrag.maxEnd - timelineDrag.duration, pointerTime - timelineDrag.offset));
+        const track = Math.max(1, Math.min(4, Math.floor((event.clientY - bounds.top) / bounds.height * 4) + 1));
+        timelineDrag.card.querySelector('.project-start').value = formatTime(start);
+        timelineDrag.card.querySelector('.track-number').value = String(track);
+        drawProjectTimeline();
+    });
+    const stopTimelineDrag = () => {
+        if (!timelineDrag) return;
+        timelineDrag = null;
+        projectTimeline.style.cursor = 'grab';
+        invalidateMixPreview();
+        renumberSegments();
+    };
+    projectTimeline?.addEventListener('pointerup', stopTimelineDrag);
+    projectTimeline?.addEventListener('pointercancel', stopTimelineDrag);
+
+    segments.addEventListener('change', event => {
+        invalidateMixPreview();
+        if (event.target.matches('.track-number')) drawProjectTimeline();
+    });
 
     segments.addEventListener('click', event => {
         const card = event.target.closest('.segment-card');
         if (!card) return;
+        if (event.target.closest('.split-selection, .silence-selection, .delete-selection, .remove-segment, .move-up, .move-down')) invalidateMixPreview();
         if (event.target.closest('.play-selection')) {
             playSelection(card);
         } else if (event.target.closest('.stop-selection')) {
             card.querySelector('.segment-preview').pause();
             card.dataset.selectionPlaying = 'false';
             updatePreviewButtons(card, false);
+        } else if (event.target.closest('.split-selection')) {
+            replaceWithParts(card, selectionParts(card, true, false));
+        } else if (event.target.closest('.silence-selection')) {
+            replaceWithParts(card, selectionParts(card, true, true));
+        } else if (event.target.closest('.delete-selection')) {
+            replaceWithParts(card, selectionParts(card, false, false));
         } else if (event.target.closest('.remove-segment')) {
             if (card.__audioUrl) URL.revokeObjectURL(card.__audioUrl);
             card.remove();

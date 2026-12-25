@@ -7,11 +7,13 @@ namespace AudioSeparatorApp.Services
     {
         private readonly IWebHostEnvironment _environment;
         private readonly IConfiguration _configuration;
+        private readonly AudioSettingsStore _settingsStore;
 
-        public AudioSeparationService(IWebHostEnvironment environment, IConfiguration configuration)
+        public AudioSeparationService(IWebHostEnvironment environment, IConfiguration configuration, AudioSettingsStore settingsStore)
         {
             _environment = environment;
             _configuration = configuration;
+            _settingsStore = settingsStore;
         }
 
         public async Task<string> SeparateAudioAsync(string inputPath)
@@ -38,6 +40,8 @@ namespace AudioSeparatorApp.Services
             var startInfo = CreateProcessStartInfo(GetPythonExecutable());
             startInfo.WorkingDirectory = AppContext.BaseDirectory;
             startInfo.Environment["TORCH_HOME"] = Path.Combine(AppContext.BaseDirectory, "models");
+            var settings = await _settingsStore.GetAsync();
+            startInfo.Environment["AUDIO_SEPARATOR_FAST"] = settings.FastSeparation ? "1" : "0";
             startInfo.ArgumentList.Add(scriptPath);
             startInfo.ArgumentList.Add(inputPath);
             startInfo.ArgumentList.Add(outputDir);
@@ -83,9 +87,15 @@ namespace AudioSeparatorApp.Services
             IReadOnlyList<string> inputPaths,
             IReadOnlyList<TimeSpan> startTimes,
             IReadOnlyList<TimeSpan> endTimes,
+            IReadOnlyList<TimeSpan> timelineStarts,
+            IReadOnlyList<int> trackNumbers,
+            IReadOnlyList<int> volumePercentages,
+            IReadOnlyList<bool> silencedSegments,
             string outputPath)
         {
-            if (inputPaths.Count == 0 || inputPaths.Count != startTimes.Count || inputPaths.Count != endTimes.Count)
+            if (inputPaths.Count == 0 || inputPaths.Count != startTimes.Count || inputPaths.Count != endTimes.Count
+                || inputPaths.Count != timelineStarts.Count || inputPaths.Count != trackNumbers.Count
+                || inputPaths.Count != volumePercentages.Count || inputPaths.Count != silencedSegments.Count)
             {
                 throw new InvalidOperationException("Adicione pelo menos um trecho de áudio válido.");
             }
@@ -93,12 +103,18 @@ namespace AudioSeparatorApp.Services
             var totalDuration = TimeSpan.Zero;
             for (var index = 0; index < inputPaths.Count; index++)
             {
-                if (!File.Exists(inputPaths[index]) || startTimes[index] < TimeSpan.Zero || endTimes[index] <= startTimes[index])
+                if ((!silencedSegments[index] && !File.Exists(inputPaths[index])) || startTimes[index] < TimeSpan.Zero
+                    || endTimes[index] <= startTimes[index] || timelineStarts[index] < TimeSpan.Zero || trackNumbers[index] is < 1 or > 4
+                    || volumePercentages[index] is < 0 or > 100)
                 {
-                    throw new InvalidOperationException("Confira os arquivos e os tempos de início/fim dos trechos.");
+                    throw new InvalidOperationException("Confira os arquivos, tempos e faixas dos trechos.");
                 }
 
-                totalDuration += endTimes[index] - startTimes[index];
+                var segmentEnd = timelineStarts[index] + endTimes[index] - startTimes[index];
+                if (segmentEnd > totalDuration)
+                {
+                    totalDuration = segmentEnd;
+                }
             }
             if (totalDuration > TimeSpan.FromHours(2))
             {
@@ -109,18 +125,38 @@ namespace AudioSeparatorApp.Services
             var filterParts = new List<string>();
             var startInfo = CreateProcessStartInfo(GetFfmpegExecutable());
             startInfo.ArgumentList.Add("-y");
+            var inputIndex = 0;
             for (var index = 0; index < inputPaths.Count; index++)
             {
+                var durationSeconds = (endTimes[index] - startTimes[index]).TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                var delayMilliseconds = (long)timelineStarts[index].TotalMilliseconds;
+                if (silencedSegments[index])
+                {
+                    filterParts.Add($"anullsrc=channel_layout=stereo:sample_rate=44100,atrim=duration={durationSeconds},asetpts=PTS-STARTPTS,adelay={delayMilliseconds}|{delayMilliseconds}[a{index}]");
+                    continue;
+                }
+
                 startInfo.ArgumentList.Add("-ss");
                 startInfo.ArgumentList.Add(startTimes[index].TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
                 startInfo.ArgumentList.Add("-t");
-                startInfo.ArgumentList.Add((endTimes[index] - startTimes[index]).TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+                startInfo.ArgumentList.Add(durationSeconds);
                 startInfo.ArgumentList.Add("-i");
                 startInfo.ArgumentList.Add(inputPaths[index]);
-                filterParts.Add($"[{index}:a]asetpts=PTS-STARTPTS[a{index}]");
+                var volume = (volumePercentages[index] / 100d).ToString("0.##", CultureInfo.InvariantCulture);
+                filterParts.Add($"[{inputIndex}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=44100:channel_layouts=stereo,volume={volume},adelay={delayMilliseconds}|{delayMilliseconds}[a{index}]");
+                inputIndex++;
             }
 
-            filterParts.Add($"{string.Concat(Enumerable.Range(0, inputPaths.Count).Select(index => $"[a{index}]"))}concat=n={inputPaths.Count}:v=0:a=1[repertoire]");
+            var trackLabels = new List<string>();
+            foreach (var track in trackNumbers.Distinct().OrderBy(track => track))
+            {
+                var clipLabels = string.Concat(Enumerable.Range(0, inputPaths.Count).Where(index => trackNumbers[index] == track).Select(index => $"[a{index}]"));
+                var clipCount = trackNumbers.Count(number => number == track);
+                var label = $"track{track}";
+                filterParts.Add($"{clipLabels}amix=inputs={clipCount}:duration=longest:normalize=0[{label}]");
+                trackLabels.Add($"[{label}]");
+            }
+            filterParts.Add($"{string.Concat(trackLabels)}amix=inputs={trackLabels.Count}:duration=longest:normalize=0[repertoire]");
             startInfo.ArgumentList.Add("-filter_complex");
             startInfo.ArgumentList.Add(string.Join(";", filterParts));
             startInfo.ArgumentList.Add("-map");

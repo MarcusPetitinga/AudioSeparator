@@ -27,16 +27,82 @@
 
 <a href="@Url.Action("Upload", "Audio")" class="btn btn-secondary mt-3 w-100">📂 Importar áudio manualmente</a>
 
+<hr class="my-4" />
+<section aria-labelledby="previousSearchesTitle">
+    <h3 id="previousSearchesTitle" class="h5">Pesquisas anteriores</h3>
+    <p class="text-secondary">Selecione uma música já pesquisada para separar as faixas novamente, sem baixar o áudio outra vez.</p>
+    <div id="previousSearchList" class="d-grid gap-2" role="list" aria-live="polite" data-library-url="@Url.Action("AudioLibrary", "Audio")">
+        Carregando pesquisas salvas...
+    </div>
+</section>
+
+<form id="reuseSearchForm" asp-action="ReprocessLibraryAudio" method="post" onsubmit="mostrarBarra()" class="d-none">
+    <input type="hidden" name="fileName" />
+    <button id="reuseSearchSubmit" type="submit" class="d-none">Reprocessar</button>
+</form>
+
 @section Scripts {
     <script>
         function mostrarBarra() {
             const barContainer = document.getElementById('statusBarContainer');
             const bar = document.getElementById('statusBar');
+            if (!(barContainer instanceof HTMLElement) || !(bar instanceof HTMLElement)) return;
 
             bar.classList.remove('bg-success', 'bg-danger');
             bar.classList.add('bg-info', 'progress-bar-striped', 'progress-bar-animated');
             bar.innerText = '⏳ Separando faixas, aguarde...';
             barContainer.style.display = 'block';
         }
+
+        (() => {
+            const list = document.getElementById('previousSearchList') || document.createElement('div');
+            const fileNameInput = document.querySelector('input[name="fileName"]') || document.createElement('input');
+            const submitButton = document.getElementById('reuseSearchSubmit') || document.createElement('button');
+            const libraryUrl = list.dataset.libraryUrl || '';
+            if (!libraryUrl) {
+                list.textContent = 'Não foi possível abrir as pesquisas salvas nesta tela.';
+                return;
+            }
+
+            async function loadPreviousSearches() {
+                try {
+                    const response = await fetch(libraryUrl || list.dataset.libraryUrl || '', { headers: { Accept: 'application/json' } });
+                    if (!response.ok) throw new Error(`Não foi possível carregar as pesquisas (${response.status}).`);
+                    const entries = await response.json();
+                    list.replaceChildren();
+                    let hasSearches = false;
+                    for (const entry of entries) {
+                        if (entry.kind !== 'Pesquisa') continue;
+                        hasSearches = true;
+                        const item = document.createElement('div');
+                        item.className = 'card bg-dark border-secondary p-3';
+                        item.setAttribute('role', 'listitem');
+                        const title = document.createElement('strong');
+                        title.className = 'mb-2';
+                        title.textContent = entry.name;
+                        const audio = document.createElement('audio');
+                        audio.controls = true;
+                        audio.preload = 'none';
+                        audio.className = 'w-100 mb-2';
+                        audio.src = entry.url;
+                        const select = document.createElement('button');
+                        select.type = 'button';
+                        select.className = 'btn btn-outline-info align-self-start';
+                        select.textContent = 'Selecionar e separar faixas';
+                        select.addEventListener('click', () => {
+                            fileNameInput.setAttribute('value', entry.fileName);
+                            submitButton.click();
+                        });
+                        item.append(title, audio, select);
+                        list.append(item);
+                    }
+                    if (!hasSearches) list.textContent = 'Ainda não há pesquisas salvas. Faça uma busca para começar.';
+                } catch (error) {
+                    list.textContent = `Não foi possível carregar as pesquisas salvas: ${error instanceof Error ? error.message : String(error)}`;
+                }
+            }
+
+            loadPreviousSearches();
+        })();
     </script>
 }

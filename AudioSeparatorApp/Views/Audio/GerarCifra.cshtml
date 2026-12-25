@@ -1,17 +1,48 @@
 @model AudioSeparatorApp.Services.AudioAnalysisResult
 @{
     ViewData["Title"] = "Gerar letra e acordes pelo áudio";
+    var sourceFileName = ViewBag.SourceFileName as string;
+    var sourceUrl = ViewBag.SourceUrl as string;
+    var musica = ViewBag.Musica as string ?? string.Empty;
+    var artista = ViewBag.Artista as string ?? string.Empty;
+    var lyricsProvider = ViewBag.LyricsProvider as string ?? "cifraclub";
+    var lyricsSearchUrl = ViewBag.LyricsSearchUrl as string;
 }
 
 <h2 class="mb-3">Gerar letra e acordes pelo áudio</h2>
-<p>O áudio é analisado localmente. O reconhecimento está configurado para português brasileiro e para transcrever palavras cantadas, mas nenhum modelo automático garante a letra exata. Revise e edite a cifra antes de salvar; para a cifra oficial, use o Cifra Club.</p>
+<p>Ao abrir esta tela a partir de uma música pesquisada, o áudio é analisado localmente automaticamente. Você também pode selecionar outra pesquisa salva ou carregar um arquivo. Depois da transcrição, abra a busca oficial configurada para comparar e corrigir a letra no editor. Provedor: <a asp-action="Settings">configurações</a>.</p>
 
-<form asp-action="GerarCifra" asp-controller="Audio" method="post" enctype="multipart/form-data" class="mb-4">
-    <div class="mb-3">
-        <label for="audioFile" class="form-label">Selecione uma música (até 2 GB; máximo de 30 minutos para análise):</label>
-        <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" required />
+@if (!string.IsNullOrWhiteSpace(sourceUrl))
+{
+    <section class="mb-3">
+        <h3>Áudio pesquisado</h3>
+        <audio controls preload="metadata" class="w-100" src="@sourceUrl"></audio>
+    </section>
+}
+<section class="card bg-dark border-secondary p-3 mb-4">
+    <h3 class="h5">Usar outro áudio pesquisado</h3>
+    <p class="text-secondary">Selecione uma pesquisa salva para gerar a cifra local a partir daquele áudio.</p>
+    <div id="savedSearchAudioList" class="d-grid gap-2" role="list" aria-live="polite" data-library-url="@Url.Action("AudioLibrary", "Audio")" data-chord-url="@Url.Action("GerarCifra", "Audio")">
+        Carregando pesquisas salvas...
     </div>
-    <button type="submit" class="btn btn-primary">Analisar áudio e gerar letra e acordes</button>
+</section>
+<form asp-action="GerarCifra" asp-controller="Audio" method="post" enctype="multipart/form-data" class="mb-4">
+    <input type="hidden" name="source" value="@sourceFileName" />
+    <div class="row g-2 mb-3">
+        <div class="col-12 col-md-6">
+            <label for="musica" class="form-label">Nome da música</label>
+            <input id="musica" name="musica" class="form-control" value="@musica" autocomplete="off" />
+        </div>
+        <div class="col-12 col-md-6">
+            <label for="artista" class="form-label">Artista</label>
+            <input id="artista" name="artista" class="form-control" value="@artista" autocomplete="off" />
+        </div>
+    </div>
+    <div class="mb-3">
+        <label for="audioFile" class="form-label">@(string.IsNullOrWhiteSpace(sourceFileName) ? "Escolha um áudio" : "Ou substitua pelo arquivo local") (máximo de 2 GB e 30 minutos para análise):</label>
+        <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" />
+    </div>
+    <button type="submit" class="btn btn-primary">@(string.IsNullOrWhiteSpace(sourceFileName) ? "Analisar áudio e gerar letra e acordes" : "Analisar áudio pesquisado")</button>
 </form>
 
 @if (Model is not null)
@@ -19,14 +50,27 @@
     <div class="alert alert-info">Processamento feito neste computador; o arquivo não foi enviado a um serviço externo.</div>
     <div class="row g-4">
         <section class="col-12 col-lg-7">
-            <h3>Letra reconhecida</h3>
+            <h3>Letra reconhecida localmente</h3>
             <pre class="p-3 rounded" style="white-space: pre-wrap; background: #1e1e1e; color: #f1f1f1; min-height: 12rem;">@(string.IsNullOrWhiteSpace(Model.Lyrics) ? "Não foi possível reconhecer palavras neste áudio." : Model.Lyrics)</pre>
         </section>
-        <section class="col-12">
+        @if (!string.IsNullOrWhiteSpace(lyricsSearchUrl))
+        {
+            <section class="col-12" aria-labelledby="onlineLyricsReviewTitle">
+                <h3 id="onlineLyricsReviewTitle">Conferir a letra na internet</h3>
+                <p>A página oficial abre em outra aba. Compare com a transcrição e corrija as palavras no campo da cifra abaixo; o conteúdo do site não é copiado automaticamente.</p>
+                <a class="btn btn-outline-info mb-3" href="@lyricsSearchUrl" target="_blank" rel="noopener noreferrer">Abrir busca no @(lyricsProvider == "vagalume" ? "Vagalume" : "Cifra Club")</a>
+                @if (lyricsProvider == "cifraclub")
+                {
+                    <iframe src="@lyricsSearchUrl" title="Busca de letra e cifra no Cifra Club" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" style="width:100%; min-height:520px; border:1px solid #444; border-radius:8px; background:#fff"></iframe>
+                }
+            </section>
+        }
+        <section class="col-12" id="printableChordSheet">
             <h3>Cifra automática — acordes posicionados sobre a letra</h3>
-            <label for="chordSheet" class="form-label">Revise as palavras e os acordes. Você pode editar o texto antes de baixar.</label>
+            <label for="chordSheet" class="form-label">Depois de comparar com a busca oficial, corrija manualmente a letra e revise os acordes. O alinhamento dos acordes é mantido no texto que você editar.</label>
             <textarea id="chordSheet" class="form-control" rows="18" spellcheck="true" style="font-family: Consolas, monospace; white-space: pre; overflow-x: auto;">@Model.ChordSheet</textarea>
             <button type="button" id="downloadChordSheet" class="btn btn-success mt-2">Baixar cifra editada (.txt)</button>
+            <button type="button" id="printChordSheet" class="btn btn-outline-info mt-2">Imprimir cifra</button>
         </section>
         <section class="col-12 col-lg-5">
             <h3>Acordes estimados (aproximadamente a cada 2 segundos)</h3>
@@ -52,7 +96,9 @@
 @section Scripts {
     <script>
         document.getElementById('downloadChordSheet')?.addEventListener('click', () => {
-            const text = document.getElementById('chordSheet').value;
+            const textarea = document.getElementById('chordSheet');
+            if (!(textarea instanceof HTMLTextAreaElement)) return;
+            const text = textarea.value;
             const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
@@ -61,5 +107,7 @@
             link.click();
             URL.revokeObjectURL(url);
         });
+        document.getElementById('printChordSheet')?.addEventListener('click', () => window.print());
     </script>
+    <script src="~/js/saved-search-chord-picker.js" asp-append-version="true"></script>
 }

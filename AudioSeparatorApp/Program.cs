@@ -33,6 +33,7 @@ builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddControllersWithViews();
 builder.Services.AddScoped<AudioSeparatorApp.Services.AudioSeparationService>();
 builder.Services.AddScoped<AudioSeparatorApp.Services.AudioAnalysisService>();
+builder.Services.AddSingleton<AudioSeparatorApp.Services.AudioSettingsStore>();
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())

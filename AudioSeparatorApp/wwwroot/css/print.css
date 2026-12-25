@@ -1,0 +1,7 @@
+@media print {
+    body * { visibility: hidden !important; }
+    #printableChordSheet, #printableChordSheet * { visibility: visible !important; }
+    #printableChordSheet { position: absolute; inset: 0; width: 100%; color: #000; }
+    #printableChordSheet textarea { color: #000; background: #fff; border: 0; min-height: 90vh; }
+    #printableChordSheet button, #printableChordSheet label { display: none !important; }
+}

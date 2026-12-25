@@ -7,14 +7,36 @@
 }
 
 <h2 class="mb-3">Editor de áudio e repertório</h2>
-<p>Adicione gravações ou músicas, arraste na forma de onda para selecionar cada corte e arraste os trechos para montar o repertório. O resultado é um único MP3; o processamento local aceita até 2 horas por áudio.</p>
+<div class="alert alert-info">
+    <strong>Como editar:</strong>
+    <ol class="mb-0 mt-1">
+        <li>Adicione um arquivo ou escolha um áudio salvo.</li>
+        <li>Arraste na onda para escolher o trecho; use Ouvir para conferir.</li>
+        <li>Ajuste volume e posição/faixa. Clique em Gerar mixagem para ouvir o resultado completo antes de baixar.</li>
+    </ol>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(resultUrl) && !string.IsNullOrWhiteSpace(resultId))
+{
+    <section class="card bg-dark border-success p-3 mb-3" id="mixPreview" aria-live="polite">
+        <h3 class="h5">Prévia da mixagem pronta</h3>
+        <p>Ouça a edição completa abaixo. Se quiser alterar algo, ajuste os trechos e gere uma nova mixagem.</p>
+        <audio controls preload="metadata" class="w-100"><source src="@resultUrl" type="audio/mpeg" /></audio>
+        <a class="btn btn-success mt-2 align-self-start" href="@Url.Action("DownloadEdited", "Audio", new { id = resultId })">Baixar mixagem editada (.mp3)</a>
+    </section>
+}
 
 <form asp-action="AudioEditor" method="post" enctype="multipart/form-data" id="audioEditorForm">
+    <div class="card bg-dark border-secondary p-3 mb-3">
+        <label for="projectTimeline" class="form-label">Linha do tempo de mixagem — arraste os clipes entre as faixas e posições para sobrepor os áudios</label>
+        <canvas id="projectTimeline" class="w-100" height="176" style="touch-action: none; cursor: grab" aria-label="Linha do tempo com quatro faixas de áudio"></canvas>
+        <div class="small text-secondary">Quatro faixas simultâneas. Arraste um clipe para posicioná-lo; para uma montagem simples, deixe todos na Faixa 1.</div>
+    </div>
     <div id="segments" class="d-grid gap-3">
         @for (var index = 0; index < Math.Max(segments.Count, 1); index++)
         {
             var segment = index < segments.Count ? segments[index] : new AudioEditSegmentInput();
-            <div class="card bg-dark border-secondary segment-card p-3">
+            <div class="card bg-dark border-secondary segment-card p-3" data-silenced="@segment.IsSilenced.ToString().ToLowerInvariant()">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <h3 class="h5 mb-0">Trecho @(index + 1)</h3>
                     <div class="d-flex gap-2">
@@ -25,40 +47,73 @@
                     </div>
                 </div>
                 <input type="hidden" name="Segments[@index].ExistingFileName" value="@segment.ExistingFileName" class="existing-file" />
-                <label class="form-label">Arquivo de áudio @(string.IsNullOrWhiteSpace(segment.ExistingFileName) ? "" : "(original da pesquisa; selecione outro se quiser substituir)")</label>
+                <input type="hidden" name="Segments[@index].IsSilenced" value="@segment.IsSilenced.ToString().ToLowerInvariant()" class="silenced-input" />
+                <label class="form-label">Arquivo de áudio @(string.IsNullOrWhiteSpace(segment.ExistingFileName) ? "" : "(áudio salvo; selecione outro se quiser substituir)")</label>
                 <input type="file" name="Segments[@index].File" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" />
                 <canvas class="waveform-timeline w-100" height="92" style="touch-action: none; cursor: crosshair" aria-label="Arraste sobre a forma de onda para selecionar o trecho"></canvas>
-                <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o corte. Arraste o botão ⠿ para reorganizar as músicas.</div>
-                <div class="d-flex gap-2 mb-2">
+                <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o trecho. Arraste o botão ⠿ para reorganizar as músicas; clipes amarelos serão exportados em silêncio.</div>
+                <div class="d-flex flex-wrap gap-2 mb-2">
                     <button type="button" class="btn btn-outline-success play-selection" disabled>▶ Ouvir trecho selecionado</button>
                     <button type="button" class="btn btn-outline-light stop-selection" disabled>■ Parar</button>
+                    <button type="button" class="btn btn-outline-info split-selection" disabled>Dividir na seleção</button>
+                    <button type="button" class="btn btn-outline-warning silence-selection" disabled>Silenciar seleção</button>
+                    <button type="button" class="btn btn-outline-danger delete-selection" disabled>Excluir seleção</button>
                 </div>
                 <audio class="segment-preview w-100 mb-3" controls preload="metadata" src="@(index == 0 ? ViewBag.SourceUrl : null)"></audio>
+                <div class="mb-3">
+                    <label class="form-label" for="volume-@index">Volume deste trecho: <output class="volume-value">@segment.VolumePercent%</output></label>
+                    <input type="range" id="volume-@index" name="Segments[@index].VolumePercent" min="0" max="100" step="5" value="@segment.VolumePercent" class="form-range clip-volume" />
+                </div>
                 <div class="row g-2">
-                    <div class="col-6">
-                        <label class="form-label">Cortar a partir de (HH:MM:SS)</label>
+                    <div class="col-6 col-lg-3">
+                        <label class="form-label">Início no áudio</label>
                         <input type="text" name="Segments[@index].StartTime" value="@segment.StartTime" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required />
                     </div>
-                    <div class="col-6">
-                        <label class="form-label">Cortar até (HH:MM:SS)</label>
+                    <div class="col-6 col-lg-3">
+                        <label class="form-label">Fim no áudio</label>
                         <input type="text" name="Segments[@index].EndTime" value="@segment.EndTime" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control end-time" required />
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <label class="form-label">Posição na mixagem</label>
+                        <input type="text" name="Segments[@index].TimelineStartTime" value="@segment.TimelineStartTime" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control project-start" required />
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <label class="form-label">Faixa</label>
+                        <select name="Segments[@index].TrackNumber" class="form-select track-number">
+                            @for (var trackNumber = 1; trackNumber <= 4; trackNumber++)
+                            {
+                                <option value="@trackNumber" selected="@(segment.TrackNumber == trackNumber)">Faixa @trackNumber</option>
+                            }
+                        </select>
                     </div>
                 </div>
             </div>
         }
     </div>
-    <button type="button" id="addSegment" class="btn btn-secondary mt-3">Adicionar outro trecho</button>
-    <button type="submit" class="btn btn-primary mt-3 w-100">Cortar e montar repertório</button>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+        <button type="button" id="addSegment" class="btn btn-secondary">Adicionar outro trecho</button>
+        <button type="button" class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target="#audioLibraryModal">Abrir áudio salvo</button>
+    </div>
+    <button type="submit" class="btn btn-primary mt-3 w-100">▶ Gerar mixagem para ouvir</button>
+    <div id="mixPreviewStale" class="alert alert-warning mt-3 d-none">Você alterou a edição. Gere uma nova prévia da mixagem antes de baixar.</div>
+    <div class="small text-secondary text-center mt-2">Depois de ouvir a prévia completa, use o botão de download acima para salvar a versão final.</div>
 </form>
 
-@if (!string.IsNullOrWhiteSpace(resultUrl) && !string.IsNullOrWhiteSpace(resultId))
-{
-    <section class="mt-4">
-        <h3>Repertório pronto</h3>
-        <audio controls preload="metadata" class="w-100"><source src="@resultUrl" type="audio/mpeg" /></audio>
-        <a class="btn btn-success mt-2" href="@Url.Action("DownloadEdited", "Audio", new { id = resultId })">Baixar repertorio.mp3</a>
-    </section>
-}
+<div class="modal fade" id="audioLibraryModal" tabindex="-1" aria-labelledby="audioLibraryTitle" aria-hidden="true"
+     data-library-url="@Url.Action("AudioLibrary", "Audio")" data-delete-url="@Url.Action("DeleteLibraryAudio", "Audio")">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="audioLibraryTitle">Biblioteca de áudios</h2>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p>Escolha uma pesquisa ou mixagem anterior para adicioná-la ao editor. Mixagens excluídas não podem ser recuperadas.</p>
+                <div id="audioLibraryList" class="d-grid gap-2" role="list" aria-live="polite">Carregando biblioteca...</div>
+            </div>
+        </div>
+    </div>
+</div>
 
 <template id="segmentTemplate">
     <div class="card bg-dark border-secondary segment-card p-3">
@@ -72,18 +127,25 @@
             </div>
         </div>
         <input type="hidden" class="existing-file" />
+        <input type="hidden" class="silenced-input" value="false" />
         <label class="form-label">Arquivo de áudio</label>
         <input type="file" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control mb-3" />
         <canvas class="waveform-timeline w-100" height="92" style="touch-action: none; cursor: crosshair" aria-label="Arraste sobre a forma de onda para selecionar o trecho"></canvas>
-        <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o corte. Arraste o botão ⠿ para reorganizar as músicas.</div>
-        <div class="d-flex gap-2 mb-2">
+        <div class="small text-secondary mb-2 waveform-help">Arraste na forma de onda para marcar o trecho. Arraste o botão ⠿ para reorganizar as músicas; clipes amarelos serão exportados em silêncio.</div>
+        <div class="d-flex flex-wrap gap-2 mb-2">
             <button type="button" class="btn btn-outline-success play-selection" disabled>▶ Ouvir trecho selecionado</button>
             <button type="button" class="btn btn-outline-light stop-selection" disabled>■ Parar</button>
+            <button type="button" class="btn btn-outline-info split-selection" disabled>Dividir na seleção</button>
+            <button type="button" class="btn btn-outline-warning silence-selection" disabled>Silenciar seleção</button>
+            <button type="button" class="btn btn-outline-danger delete-selection" disabled>Excluir seleção</button>
         </div>
         <audio class="segment-preview w-100 mb-3" controls preload="metadata"></audio>
+        <div class="mb-3"><label class="form-label">Volume deste trecho: <output class="volume-value">100%</output></label><input type="range" name="Segments[0].VolumePercent" min="0" max="100" step="5" value="100" class="form-range clip-volume" /></div>
         <div class="row g-2">
-            <div class="col-6"><label class="form-label">Cortar a partir de (HH:MM:SS)</label><input type="text" value="00:00:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required /></div>
-            <div class="col-6"><label class="form-label">Cortar até (HH:MM:SS)</label><input type="text" value="00:05:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control end-time" required /></div>
+            <div class="col-6 col-lg-3"><label class="form-label">Início no áudio</label><input type="text" value="00:00:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control start-time" required /></div>
+            <div class="col-6 col-lg-3"><label class="form-label">Fim no áudio</label><input type="text" value="00:05:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control end-time" required /></div>
+            <div class="col-6 col-lg-3"><label class="form-label">Posição na mixagem</label><input type="text" value="00:00:00" pattern="[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]" class="form-control project-start" required /></div>
+            <div class="col-6 col-lg-3"><label class="form-label">Faixa</label><select class="form-select track-number"><option value="1" selected>Faixa 1</option><option value="2">Faixa 2</option><option value="3">Faixa 3</option><option value="4">Faixa 4</option></select></div>
         </div>
     </div>
 </template>

@@ -25,6 +25,8 @@ public sealed class MainPage : ContentPage
     private readonly Button _shareChordSheetButton;
     private readonly Entry _cifraSongEntry;
     private readonly Entry _cifraArtistEntry;
+    private readonly Picker _lyricsProviderPicker;
+    private readonly Switch _fastSeparationSwitch;
     private readonly VerticalStackLayout _stemsLayout;
     private readonly VerticalStackLayout _resultsSection;
     private readonly VerticalStackLayout _analysisResults;
@@ -81,6 +83,17 @@ public sealed class MainPage : ContentPage
         _shareChordSheetButton.Clicked += ShareChordSheetAsync;
         _cifraSongEntry = new Entry { Placeholder = "Nome da música", TextColor = Colors.White };
         _cifraArtistEntry = new Entry { Placeholder = "Artista", TextColor = Colors.White };
+        _lyricsProviderPicker = new Picker
+        {
+            Title = "Provedor de cifras/letras",
+            ItemsSource = new[] { "Cifra Club", "Vagalume" },
+            SelectedIndex = Preferences.Default.Get("lyrics-provider", "cifraclub") == "vagalume" ? 1 : 0,
+            TextColor = Colors.White
+        };
+        _lyricsProviderPicker.SelectedIndexChanged += (_, _) =>
+            Preferences.Default.Set("lyrics-provider", _lyricsProviderPicker.SelectedIndex == 1 ? "vagalume" : "cifraclub");
+        _fastSeparationSwitch = new Switch { IsToggled = Preferences.Default.Get("fast-separation", true) };
+        _fastSeparationSwitch.Toggled += (_, args) => Preferences.Default.Set("fast-separation", args.Value);
         _stemsLayout = new VerticalStackLayout { Spacing = 12 };
         _resultsSection = new VerticalStackLayout { Spacing = 12, IsVisible = false };
         _resultsSection.Children.Add(new Label
@@ -104,7 +117,7 @@ public sealed class MainPage : ContentPage
         _analysisResults.Children.Add(new Label { Text = "Acordes estimados (aprox. a cada 2 segundos)", FontSize = 20, TextColor = Color.FromArgb("#00c4cc") });
         _analysisResults.Children.Add(_chordsLabel);
         _analysisResults.Children.Add(new Label { Text = "Cifra automática para revisar e editar", FontSize = 20, TextColor = Color.FromArgb("#00c4cc") });
-        _analysisResults.Children.Add(new Label { Text = "O reconhecimento de voz pode errar palavras cantadas. Revise o texto; a cifra oficial está disponível no Cifra Club.", TextColor = Colors.LightGray });
+        _analysisResults.Children.Add(new Label { Text = "O reconhecimento de voz pode errar palavras cantadas. Revise o texto; para cifras publicadas, escolha Cifra Club ou Vagalume na busca abaixo.", TextColor = Colors.LightGray });
         _analysisResults.Children.Add(_chordSheetEditor);
         _analysisResults.Children.Add(_shareChordSheetButton);
 
@@ -130,11 +143,14 @@ public sealed class MainPage : ContentPage
                         TextColor = Colors.LightGray,
                         HorizontalTextAlignment = TextAlignment.Center
                     },
+                    new Label { Text = "Configurações", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
+                    _lyricsProviderPicker,
+                    new HorizontalStackLayout { Spacing = 8, Children = { _fastSeparationSwitch, new Label { Text = "Priorizar rapidez na separação", TextColor = Colors.White, VerticalTextAlignment = TextAlignment.Center } } },
                     new BoxView { HeightRequest = 1, Color = Color.FromArgb("#444444") },
                     new Label { Text = "1. Separar e mixar faixas", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
                     new Label
                     {
-                        Text = "MP3 é convertido automaticamente. Também aceita WAV PCM. Áudios de até 2 horas; a separação pode demorar e exige espaço livre no aparelho.",
+                        Text = "MP3 é convertido automaticamente. Também aceita WAV PCM. Áudios de até 2 horas; a separação exige espaço livre no aparelho.",
                         TextColor = Colors.LightGray
                     },
                     _separateButton,
@@ -153,10 +169,10 @@ public sealed class MainPage : ContentPage
                     _analyzeButton,
                     _analysisResults,
                     new BoxView { HeightRequest = 1, Color = Color.FromArgb("#444444") },
-                    new Label { Text = "3. Cifra oficial no Cifra Club", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
+                    new Label { Text = "3. Buscar letra/cifra", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
                     _cifraSongEntry,
                     _cifraArtistEntry,
-                    new Button { Text = "Abrir cifra e opções de download", Command = new Command(OpenCifraClub) },
+                    new Button { Text = "Abrir busca e opções oficiais", Command = new Command(OpenCifraClub) },
                     new BoxView { HeightRequest = 1, Color = Color.FromArgb("#444444") },
                     new Label { Text = "4. Cortar áudio e montar repertório", FontSize = 21, FontAttributes = FontAttributes.Bold, TextColor = Colors.White },
                     new Label { Text = "Escolha trechos de MP3/WAV, ajuste início e fim e junte-os em um único arquivo.", TextColor = Colors.LightGray },
@@ -199,7 +215,7 @@ public sealed class MainPage : ContentPage
                 _separationProgress.Progress = value;
                 _statusLabel.Text = $"Separando faixas localmente: {Math.Round(value * 100)}%";
             }));
-            var result = await _separationService.SeparateWavAsync(inputPath, progress, _separationCancellation.Token);
+            var result = await _separationService.SeparateWavAsync(inputPath, progress, _separationCancellation.Token, _fastSeparationSwitch.IsToggled);
             ShowSeparatedStems(result);
             _statusLabel.Text = "Separação concluída neste aparelho.";
         }
@@ -465,7 +481,8 @@ public sealed class MainPage : ContentPage
             await DisplayAlertAsync("Informe a música", "Preencha o nome da música e do artista para buscar a cifra.", "OK");
             return;
         }
-        await Navigation.PushAsync(new CifraClubPage(song, artist));
+        var provider = Preferences.Default.Get("lyrics-provider", "cifraclub");
+        await Navigation.PushAsync(new CifraClubPage(song, artist, provider));
     }
 
     private static string GetStemDisplayName(string name) => name switch
