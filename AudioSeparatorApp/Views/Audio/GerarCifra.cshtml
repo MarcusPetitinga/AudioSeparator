@@ -1,119 +1,6 @@
-@* @model AudioSeparatorApp.Services.AudioAnalysisResult
-@{
-    ViewData["Title"] = "Gerar letra e acordes pelo áudio";
-    var sourceFileName = ViewBag.SourceFileName as string;
-    var sourceUrl = ViewBag.SourceUrl as string;
-    var musica = ViewBag.Musica as string ?? string.Empty;
-    var artista = ViewBag.Artista as string ?? string.Empty;
-    var lyricsProvider = ViewBag.LyricsProvider as string ?? "cifraclub";
-    var lyricsSearchUrl = ViewBag.LyricsSearchUrl as string;
-}
 
-<h2 class="mb-3">Gerar letra e acordes pelo áudio</h2>
-<p>Ao abrir esta tela a partir de uma música pesquisada, o áudio é analisado localmente automaticamente. Você também pode selecionar outra pesquisa salva ou carregar um arquivo. Depois da transcrição, abra a busca oficial configurada para comparar e corrigir a letra no editor. Provedor: <a asp-action="Settings">configurações</a>.</p>
-
-@if (!string.IsNullOrWhiteSpace(sourceUrl))
-{
-    <section class="mb-3">
-        <h3>Áudio pesquisado</h3>
-        <audio controls preload="metadata" class="w-100" src="@sourceUrl"></audio>
-    </section>
-}
-<section class="card bg-dark border-secondary p-3 mb-4">
-    <h3 class="h5">Usar outro áudio pesquisado</h3>
-    <p class="text-secondary">Selecione uma pesquisa salva para gerar a cifra local a partir daquele áudio.</p>
-    <div id="savedSearchAudioList" class="d-grid gap-2" role="list" aria-live="polite" data-library-url="@Url.Action("AudioLibrary", "Audio")" data-chord-url="@Url.Action("GerarCifra", "Audio")">
-        Carregando pesquisas salvas...
-    </div>
-</section>
-<form asp-action="GerarCifra" asp-controller="Audio" method="post" enctype="multipart/form-data" class="mb-4">
-    <input type="hidden" name="source" value="@sourceFileName" />
-    <div class="row g-2 mb-3">
-        <div class="col-12 col-md-6">
-            <label for="musica" class="form-label">Nome da música</label>
-            <input id="musica" name="musica" class="form-control" value="@musica" autocomplete="off" />
-        </div>
-        <div class="col-12 col-md-6">
-            <label for="artista" class="form-label">Artista</label>
-            <input id="artista" name="artista" class="form-control" value="@artista" autocomplete="off" />
-        </div>
-    </div>
-    <div class="mb-3">
-        <label for="audioFile" class="form-label">@(string.IsNullOrWhiteSpace(sourceFileName) ? "Escolha um áudio" : "Ou substitua pelo arquivo local") (máximo de 2 GB e 30 minutos para análise):</label>
-        <input type="file" name="file" id="audioFile" accept="audio/*,video/mp4,video/webm,video/x-matroska" class="form-control" />
-    </div>
-    <button type="submit" class="btn btn-primary">@(string.IsNullOrWhiteSpace(sourceFileName) ? "Analisar áudio e gerar letra e acordes" : "Analisar áudio pesquisado")</button>
-</form>
-
-@if (Model is not null)
-{
-    <div class="alert alert-info">Processamento feito neste computador; o arquivo não foi enviado a um serviço externo.</div>
-    <div class="row g-4">
-        <section class="col-12 col-lg-7">
-            <h3>Letra reconhecida localmente</h3>
-            <pre class="p-3 rounded" style="white-space: pre-wrap; background: #1e1e1e; color: #f1f1f1; min-height: 12rem;">@(string.IsNullOrWhiteSpace(Model.Lyrics) ? "Não foi possível reconhecer palavras neste áudio." : Model.Lyrics)</pre>
-        </section>
-        @if (!string.IsNullOrWhiteSpace(lyricsSearchUrl))
-        {
-            <section class="col-12" aria-labelledby="onlineLyricsReviewTitle">
-                <h3 id="onlineLyricsReviewTitle">Conferir a letra na internet</h3>
-                <p>A página oficial abre em outra aba. Compare com a transcrição e corrija as palavras no campo da cifra abaixo; o conteúdo do site não é copiado automaticamente.</p>
-                <a class="btn btn-outline-info mb-3" href="@lyricsSearchUrl" target="_blank" rel="noopener noreferrer">Abrir busca no @(lyricsProvider == "vagalume" ? "Vagalume" : "Cifra Club")</a>
-                @if (lyricsProvider == "cifraclub")
-                {
-                    <iframe src="@lyricsSearchUrl" title="Busca de letra e cifra no Cifra Club" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" style="width:100%; min-height:520px; border:1px solid #444; border-radius:8px; background:#fff"></iframe>
-                }
-            </section>
-        }
-        <section class="col-12" id="printableChordSheet">
-            <h3>Cifra automática — acordes posicionados sobre a letra</h3>
-            <label for="chordSheet" class="form-label">Depois de comparar com a busca oficial, corrija manualmente a letra e revise os acordes. O alinhamento dos acordes é mantido no texto que você editar.</label>
-            <textarea id="chordSheet" class="form-control" rows="18" spellcheck="true" style="font-family: Consolas, monospace; white-space: pre; overflow-x: auto;">@Model.ChordSheet</textarea>
-            <button type="button" id="downloadChordSheet" class="btn btn-success mt-2">Baixar cifra editada (.txt)</button>
-            <button type="button" id="printChordSheet" class="btn btn-outline-info mt-2">Imprimir cifra</button>
-        </section>
-        <section class="col-12 col-lg-5">
-            <h3>Acordes estimados (aproximadamente a cada 2 segundos)</h3>
-            @if (Model.Chords.Count == 0)
-            {
-                <p>Nenhum acorde pôde ser estimado.</p>
-            }
-            else
-            {
-                <ol class="list-group list-group-numbered">
-                    @foreach (var chord in Model.Chords)
-                    {
-                        <li class="list-group-item bg-dark text-light border-secondary">
-                            <time>@chord.Time.ToString(@"mm\:ss")</time> — <strong>@chord.Chord</strong>
-                        </li>
-                    }
-                </ol>
-            }
-        </section>
-    </div>
-}
-
-@section Scripts {
-    <script>
-        document.getElementById('downloadChordSheet')?.addEventListener('click', () => {
-            const textarea = document.getElementById('chordSheet');
-            if (!(textarea instanceof HTMLTextAreaElement)) return;
-            const text = textarea.value;
-            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'cifra-editada.txt';
-            link.click();
-            URL.revokeObjectURL(url);
-        });
-        document.getElementById('printChordSheet')?.addEventListener('click', () => window.print());
-    </script>
-    <script src="~/js/saved-search-chord-picker.js" asp-append-version="true"></script>
-}
- *@
- 
-@model AudioSeparatorApp.Services.AudioAnalysisResult
+@using AudioSeparatorApp.Services
+@model AudioAnalysisResult
 
 @{
     ViewData["Title"] = "Gerar letra e acordes pelo áudio";
@@ -124,6 +11,19 @@
     var artista = ViewBag.Artista as string ?? string.Empty;
     var lyricsProvider = ViewBag.LyricsProvider as string ?? "cifraclub";
     var lyricsSearchUrl = ViewBag.LyricsSearchUrl as string;
+
+    var lyricsComparison = Model?.LyricsComparison;
+    var referenceLyrics = lyricsComparison?.ReferenceLyrics;
+
+    var referenceChordSheet =
+        Model is not null &&
+        lyricsComparison?.HasMatch == true &&
+        !string.IsNullOrWhiteSpace(referenceLyrics)
+            ? ChordSheetFormatter.FormatReferenceLyrics(
+                referenceLyrics,
+                Model.Chords,
+                Model.Duration)
+            : null;
 }
 
 <style>
@@ -172,7 +72,8 @@
         color: #f1f1f1;
     }
 
-    #lyricsContent {
+    #lyricsContent,
+    #referenceLyricsContent {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         background: #1e1e1e;
@@ -197,6 +98,79 @@
     #savedSearchAudioList .music-title,
     #savedSearchAudioList .audio-title {
         color: #fff !important;
+    }
+
+    .lyrics-comparison-card {
+        background: #212529;
+        border: 1px solid #495057;
+        border-radius: 8px;
+        padding: 16px;
+        margin-bottom: 16px;
+    }
+
+    .lyrics-comparison-card h3 {
+        color: #fff;
+    }
+
+    .comparison-percentage {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #0dcaf0;
+    }
+
+    .comparison-difference {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        background: #1e1e1e;
+        border: 1px solid #495057;
+        border-radius: 6px;
+        margin-bottom: 8px;
+    }
+
+    .comparison-recognized {
+        color: #ffc107;
+        font-weight: 600;
+    }
+
+    .comparison-reference {
+        color: #20c997;
+        font-weight: 600;
+    }
+
+    .comparison-arrow {
+        color: #adb5bd;
+    }
+
+    .comparison-label {
+        color: #adb5bd;
+        font-size: .85rem;
+    }
+
+    .reference-lyrics-card {
+        background: #212529;
+        border: 1px solid #198754;
+        border-radius: 8px;
+        padding: 16px;
+        margin-bottom: 16px;
+    }
+
+    .reference-lyrics-card h3 {
+        color: #fff;
+    }
+
+    .reference-lyrics-note {
+        color: #adb5bd;
+        font-size: .9rem;
+    }
+
+    .chord-editor-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
     }
 </style>
 
@@ -294,7 +268,7 @@
 
         <section class="col-12 col-lg-7">
             <details class="analysis-accordion">
-                <summary>Letra reconhecida localmente</summary>
+                <summary>Letra reconhecida localmente pelo Whisper</summary>
 
                 <div class="analysis-accordion-content">
                     <pre id="lyricsContent" class="p-3 rounded">@(string.IsNullOrWhiteSpace(Model.Lyrics)
@@ -304,6 +278,186 @@
             </details>
         </section>
 
+        @if (lyricsComparison?.HasMatch == true &&
+             !string.IsNullOrWhiteSpace(referenceLyrics))
+        {
+            <section class="col-12">
+                <div class="reference-lyrics-card">
+
+                    <h3 class="h5 mb-3">
+                        Letra de referência — LRCLIB
+                    </h3>
+
+                    <p class="text-secondary">
+                        Música: <strong>@lyricsComparison.TrackName</strong><br />
+                        Artista: <strong>@lyricsComparison.ArtistName</strong>
+                    </p>
+
+                    <pre id="referenceLyricsContent"
+                         class="p-3 rounded">@referenceLyrics</pre>
+
+                    <p class="reference-lyrics-note mt-3 mb-0">
+                        Esta é a letra encontrada na referência externa.
+                        Você pode utilizá-la no editor abaixo sem perder os acordes
+                        estimados a partir do áudio.
+                    </p>
+
+                </div>
+            </section>
+        }
+
+        <section class="col-12">
+            <div class="lyrics-comparison-card">
+
+                <h3 class="h5 mb-3">
+                    Conferência automática da letra — LRCLIB
+                </h3>
+
+                @if (lyricsComparison is null)
+                {
+                    <div class="alert alert-secondary mb-0">
+                        A comparação com a referência externa não foi realizada.
+                        A transcrição local continua disponível normalmente.
+                    </div>
+                }
+                else if (!lyricsComparison.HasMatch)
+                {
+                    <div class="alert alert-warning mb-0">
+                        <strong>Não foi encontrada uma referência compatível.</strong>
+                        <p class="mb-0 mt-2">
+                            @lyricsComparison.StatusMessage
+                        </p>
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-success">
+                        <strong>Referência encontrada!</strong>
+                        A transcrição local foi comparada com uma referência do LRCLIB.
+                    </div>
+
+                    <div class="row g-3 mb-3">
+
+                        <div class="col-12 col-md-6">
+                            <div class="comparison-label">
+                                Música encontrada
+                            </div>
+
+                            <div class="fw-bold text-light">
+                                @lyricsComparison.TrackName
+                            </div>
+                        </div>
+
+                        <div class="col-12 col-md-6">
+                            <div class="comparison-label">
+                                Artista encontrado
+                            </div>
+
+                            <div class="fw-bold text-light">
+                                @lyricsComparison.ArtistName
+                            </div>
+                        </div>
+
+                        @if (lyricsComparison.ReferenceDuration.HasValue)
+                        {
+                            <div class="col-12 col-md-6">
+                                <div class="comparison-label">
+                                    Duração da referência
+                                </div>
+
+                                <div class="fw-bold text-light">
+                                    @(TimeSpan.FromSeconds(lyricsComparison.ReferenceDuration.Value).ToString(@"hh\:mm\:ss"))
+                                </div>
+                            </div>
+                        }
+
+                        <div class="col-12 col-md-6">
+                            <div class="comparison-label">
+                                Semelhança entre as transcrições
+                            </div>
+
+                            <div class="comparison-percentage">
+                                @(lyricsComparison.SimilarityPercent.HasValue
+                                    ? lyricsComparison.SimilarityPercent.Value.ToString("0.0") + "%"
+                                    : "Indisponível")
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <hr class="border-secondary" />
+
+                    <h4 class="h6 text-light mb-3">
+                        Divergências identificadas
+                    </h4>
+
+                    @if (lyricsComparison.Differences is null ||
+                         lyricsComparison.Differences.Count == 0)
+                    {
+                        <div class="alert alert-success mb-0">
+                            Nenhuma divergência relevante foi identificada
+                            entre as palavras comparadas.
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="text-secondary">
+                            Abaixo estão as diferenças encontradas.
+                            O primeiro termo corresponde ao reconhecimento do Whisper;
+                            o segundo corresponde à palavra da referência.
+                        </p>
+
+                        <div aria-label="Lista de palavras divergentes">
+
+                            @foreach (var difference in lyricsComparison.Differences)
+                            {
+                                <div class="comparison-difference">
+
+                                    <div>
+                                        <div class="comparison-label">
+                                            Whisper reconheceu
+                                        </div>
+
+                                        <span class="comparison-recognized">
+                                            @(string.IsNullOrWhiteSpace(difference.RecognizedWord)
+                                                ? "(nenhuma palavra)"
+                                                : difference.RecognizedWord)
+                                        </span>
+                                    </div>
+
+                                    <span class="comparison-arrow">
+                                        →
+                                    </span>
+
+                                    <div>
+                                        <div class="comparison-label">
+                                            Referência LRCLIB
+                                        </div>
+
+                                        <span class="comparison-reference">
+                                            @(string.IsNullOrWhiteSpace(difference.ReferenceWord)
+                                                ? "(nenhuma palavra)"
+                                                : difference.ReferenceWord)
+                                        </span>
+                                    </div>
+
+                                </div>
+                            }
+
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(lyricsComparison.StatusMessage))
+                    {
+                        <p class="text-secondary small mt-3 mb-0">
+                            @lyricsComparison.StatusMessage
+                        </p>
+                    }
+                }
+
+            </div>
+        </section>
+
         @if (!string.IsNullOrWhiteSpace(lyricsSearchUrl))
         {
             <section class="col-12">
@@ -311,9 +465,11 @@
                     <summary>Conferir a letra na internet</summary>
 
                     <div class="analysis-accordion-content">
+
                         <p>
-                            A página oficial abre em outra aba. Compare com a transcrição e corrija as palavras
-                            no campo da cifra abaixo; o conteúdo do site não é copiado automaticamente.
+                            A página oficial abre em outra aba. Compare com a transcrição
+                            e corrija as palavras no campo da cifra abaixo; o conteúdo
+                            do site não é copiado automaticamente.
                         </p>
 
                         <a class="btn btn-outline-info mb-3"
@@ -332,17 +488,19 @@
                                     style="width:100%; min-height:520px; border:1px solid #444; border-radius:8px; background:#fff">
                             </iframe>
                         }
+
                     </div>
                 </details>
             </section>
         }
 
         <section class="col-12" id="printableChordSheet">
+
             <h3>Cifra automática — acordes posicionados sobre a letra</h3>
 
             <label for="chordSheet" class="form-label">
-                Depois de comparar com a busca oficial, corrija manualmente a letra e revise os acordes.
-                O alinhamento dos acordes é mantido no texto que você editar.
+                Edite a letra e os acordes livremente. Você pode alternar entre
+                a transcrição do Whisper e a referência do LRCLIB.
             </label>
 
             <textarea id="chordSheet"
@@ -350,24 +508,63 @@
                       rows="1"
                       spellcheck="true">@Model.ChordSheet</textarea>
 
-            <button type="button"
-                    id="downloadChordSheet"
-                    class="btn btn-success mt-2">
-                Baixar cifra editada (.txt)
-            </button>
+            @if (!string.IsNullOrWhiteSpace(referenceChordSheet))
+            {
+                <textarea id="referenceChordSheetData"
+                          hidden
+                          aria-hidden="true">@referenceChordSheet</textarea>
 
-            <button type="button"
-                    id="printChordSheet"
-                    class="btn btn-outline-info mt-2">
-                Imprimir cifra
-            </button>
+                <div class="chord-editor-actions">
+
+                    <button type="button"
+                            id="useReferenceLyrics"
+                            class="btn btn-success">
+                        Usar letra do LRCLIB na cifra
+                    </button>
+
+                    <button type="button"
+                            id="restoreWhisperLyrics"
+                            class="btn btn-outline-warning">
+                        Voltar à cifra original do Whisper
+                    </button>
+
+                </div>
+
+                <p class="reference-lyrics-note mt-2">
+                    Os acordes são distribuídos proporcionalmente entre as linhas
+                    da letra de referência. A posição é estimada, não sincronizada
+                    palavra por palavra.
+                </p>
+            }
+
+            <div class="chord-editor-actions">
+
+                <button type="button"
+                        id="downloadChordSheet"
+                        class="btn btn-primary">
+                    Baixar cifra editada (.txt)
+                </button>
+
+                <button type="button"
+                        id="printChordSheet"
+                        class="btn btn-outline-info">
+                    Imprimir cifra
+                </button>
+
+            </div>
+
         </section>
 
         <section class="col-12 col-lg-5">
+
             <details class="analysis-accordion">
-                <summary>Acordes estimados (aproximadamente a cada 2 segundos)</summary>
+
+                <summary>
+                    Acordes estimados (aproximadamente a cada 2 segundos)
+                </summary>
 
                 <div class="analysis-accordion-content">
+
                     @if (Model.Chords.Count == 0)
                     {
                         <p>Nenhum acorde pôde ser estimado.</p>
@@ -375,6 +572,7 @@
                     else
                     {
                         <ol class="list-group list-group-numbered">
+
                             @foreach (var chord in Model.Chords)
                             {
                                 <li class="list-group-item bg-dark text-light border-secondary">
@@ -382,19 +580,28 @@
                                     <strong>@chord.Chord</strong>
                                 </li>
                             }
+
                         </ol>
                     }
+
                 </div>
+
             </details>
+
         </section>
 
     </div>
 }
 
 @section Scripts {
+
     <script>
-        // Ajusta a altura da cifra para exibir todo o conteúdo.
         const chordSheet = document.getElementById('chordSheet');
+
+        // Guarda a cifra original do Whisper para permitir retornar a ela.
+        const originalChordSheet = chordSheet instanceof HTMLTextAreaElement
+            ? chordSheet.value
+            : '';
 
         function resizeChordSheet() {
             if (!chordSheet) return;
@@ -413,14 +620,47 @@
             window.addEventListener('resize', resizeChordSheet);
         }
 
+        // Utiliza a letra LRCLIB com os acordes já estimados.
+        document.getElementById('useReferenceLyrics')?.addEventListener('click', () => {
+            const referenceData = document.getElementById('referenceChordSheetData');
+
+            if (!(chordSheet instanceof HTMLTextAreaElement) ||
+                !(referenceData instanceof HTMLTextAreaElement)) {
+                return;
+            }
+
+            chordSheet.value = referenceData.value;
+            resizeChordSheet();
+
+            chordSheet.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        });
+
+        // Retorna à cifra original produzida com a transcrição do Whisper.
+        document.getElementById('restoreWhisperLyrics')?.addEventListener('click', () => {
+            if (!(chordSheet instanceof HTMLTextAreaElement)) return;
+
+            chordSheet.value = originalChordSheet;
+            resizeChordSheet();
+
+            chordSheet.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        });
+
         // Baixar cifra editada.
         document.getElementById('downloadChordSheet')?.addEventListener('click', () => {
-            const textarea = document.getElementById('chordSheet');
+            if (!(chordSheet instanceof HTMLTextAreaElement)) return;
 
-            if (!(textarea instanceof HTMLTextAreaElement)) return;
+            const text = chordSheet.value;
+            const blob = new Blob(
+                [text],
+                { type: 'text/plain;charset=utf-8' }
+            );
 
-            const text = textarea.value;
-            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
 
             const link = document.createElement('a');
@@ -437,5 +677,6 @@
         });
     </script>
 
-    <script src="~/js/saved-search-chord-picker.js" asp-append-version="true"></script>
+    <script src="~/js/saved-search-chord-picker.js"
+            asp-append-version="true"></script>
 }

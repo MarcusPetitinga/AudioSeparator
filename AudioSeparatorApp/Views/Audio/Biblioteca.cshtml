@@ -1,35 +1,83 @@
+
 @{
     ViewData["Title"] = "Biblioteca de áudios";
 }
 
+<style>
+    /* Títulos da página e dos cartões */
+    h2,
+    h3,
+    #savedAudioList h3 {
+        color: #fff !important;
+    }
+
+    /* Garante contraste nos cartões */
+    #savedAudioList .card {
+        color: #f1f1f1;
+    }
+
+    #savedAudioList .card h3 {
+        color: #fff !important;
+    }
+</style>
+
 <h2 class="mb-3">Biblioteca de áudios</h2>
-<p>Pesquisas baixadas ficam salvas localmente em <code>%LOCALAPPDATA%\AudioSeparatorApp\AudioLibrary</code>. Selecione uma pesquisa para reabrir no editor sem buscar novamente, ou exclua arquivos que não deseja manter.</p>
+
+<p>
+    Pesquisas baixadas ficam salvas localmente em
+    <code>%LOCALAPPDATA%\AudioSeparatorApp\AudioLibrary\</code>.
+    Selecione uma pesquisa para reabrir no editor sem buscar novamente,
+    ou exclua arquivos que não deseja manter.
+</p>
 
 <form id="libraryTokenForm" class="d-none">
     @Html.AntiForgeryToken()
 </form>
-<div id="savedAudioList" class="d-grid gap-3" role="list" aria-live="polite" data-library-url="@Url.Action("AudioLibrary", "Audio")" data-delete-url="@Url.Action("DeleteLibraryAudio", "Audio")" data-editor-url="@Url.Action("AudioEditor", "Audio")">
+
+<div id="savedAudioList"
+     class="d-grid gap-3"
+     role="list"
+     aria-live="polite"
+     data-library-url="@Url.Action("AudioLibrary", "Audio")"
+     data-delete-url="@Url.Action("DeleteLibraryAudio", "Audio")"
+     data-editor-url="@Url.Action("AudioEditor", "Audio")">
+
     Carregando áudios salvos...
+
 </div>
 
 @section Scripts {
     <script>
         (() => {
             const list = document.getElementById('savedAudioList') || document.createElement('div');
+
             const libraryUrl = list.dataset.libraryUrl || '';
             const deleteUrl = list.dataset.deleteUrl || '';
             const editorUrl = list.dataset.editorUrl || '';
+
             if (!libraryUrl || !deleteUrl || !editorUrl) {
                 list.textContent = 'Não foi possível abrir a biblioteca nesta tela.';
                 return;
             }
+
             async function loadLibrary() {
                 list.textContent = 'Carregando áudios salvos...';
+
                 try {
-                    const response = await fetch(libraryUrl || list.dataset.libraryUrl || '', { headers: { Accept: 'application/json' } });
-                    if (!response.ok) throw new Error(`Não foi possível carregar a lista (${response.status}).`);
+                    const response = await fetch(libraryUrl, {
+                        headers: {
+                            Accept: 'application/json'
+                        }
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Não foi possível carregar a lista (${response.status}).`);
+                    }
+
                     const entries = await response.json();
+
                     list.replaceChildren();
+
                     if (!entries.length) {
                         list.textContent = 'Nenhum áudio salvo ainda. Faça uma pesquisa ou carregue um arquivo para começar.';
                         return;
@@ -37,59 +85,126 @@
 
                     for (const entry of entries) {
                         const card = document.createElement('section');
+
                         card.className = 'card bg-dark border-secondary p-3';
                         card.setAttribute('role', 'listitem');
+
                         const heading = document.createElement('h3');
+
                         heading.className = 'h5';
+                        heading.style.color = '#fff';
                         heading.textContent = entry.name;
+
                         const details = document.createElement('p');
+
                         details.className = 'text-secondary mb-2';
-                        details.textContent = `${entry.kind} · ${new Date(entry.modifiedUtc).toLocaleString()}`;
+                        details.textContent =
+                            `${entry.kind} · ${new Date(entry.modifiedUtc).toLocaleString()}`;
+
                         const audio = document.createElement('audio');
+
                         audio.className = 'w-100 mb-3';
                         audio.controls = true;
                         audio.preload = 'none';
                         audio.src = entry.url;
+
                         const actions = document.createElement('div');
+
                         actions.className = 'd-flex flex-wrap gap-2';
+
                         const edit = document.createElement('a');
+
                         edit.className = 'btn btn-info';
-                        edit.textContent = entry.kind === 'Mixagem editada' ? 'Editar esta mixagem novamente' : 'Abrir no editor';
-                        edit.href = `${editorUrl}?source=${encodeURIComponent(entry.fileName)}`;
+
+                        edit.textContent =
+                            entry.kind === 'Mixagem editada'
+                                ? 'Editar esta mixagem novamente'
+                                : 'Abrir no editor';
+
+                        edit.href =
+                            `${editorUrl}?source=${encodeURIComponent(entry.fileName)}`;
+
                         const remove = document.createElement('button');
+
                         remove.type = 'button';
                         remove.className = 'btn btn-outline-danger';
                         remove.textContent = 'Excluir áudio salvo';
+
                         remove.addEventListener('click', async () => {
-                            if (!window.confirm(`Excluir permanentemente "${entry.name}"?`)) return;
+                            if (!window.confirm(`Excluir permanentemente "${entry.name}"?`)) {
+                                return;
+                            }
+
                             remove.disabled = true;
+
                             try {
-                                const token = document.querySelector('#libraryTokenForm input[name="__RequestVerificationToken"]')?.getAttribute('value');
-                                if (!token) throw new Error('Não foi possível validar a solicitação. Recarregue a página.');
-                                const body = new URLSearchParams({ fileName: entry.fileName, __RequestVerificationToken: token });
-                                const deleteResponse = await fetch(deleteUrl || list.dataset.deleteUrl || '', {
+                                const token = document
+                                    .querySelector('#libraryTokenForm input[name="__RequestVerificationToken"]')
+                                    ?.getAttribute('value');
+
+                                if (!token) {
+                                    throw new Error(
+                                        'Não foi possível validar a solicitação. Recarregue a página.'
+                                    );
+                                }
+
+                                const body = new URLSearchParams({
+                                    fileName: entry.fileName,
+                                    __RequestVerificationToken: token
+                                });
+
+                                const deleteResponse = await fetch(deleteUrl, {
                                     method: 'POST',
-                                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                                    headers: {
+                                        'Content-Type': 'application/x-www-form-urlencoded'
+                                    },
                                     body
                                 });
+
                                 if (!deleteResponse.ok) {
                                     const problem = await deleteResponse.json().catch(() => null);
-                                    throw new Error(problem?.detail || `Não foi possível excluir o áudio (${deleteResponse.status}).`);
+
+                                    throw new Error(
+                                        problem?.detail ||
+                                        `Não foi possível excluir o áudio (${deleteResponse.status}).`
+                                    );
                                 }
+
                                 card.remove();
-                                if (!list.querySelector('[role="listitem"]')) list.textContent = 'Nenhum áudio salvo ainda.';
+
+                                if (!list.querySelector('[role="listitem"]')) {
+                                    list.textContent = 'Nenhum áudio salvo ainda.';
+                                }
+
                             } catch (error) {
                                 details.className = 'text-danger mb-2';
-                                details.textContent = error instanceof Error ? error.message : String(error);
+
+                                details.textContent =
+                                    error instanceof Error
+                                        ? error.message
+                                        : String(error);
+
                                 remove.disabled = false;
                             }
                         });
+
                         actions.append(edit, remove);
-                        card.append(heading, details, audio, actions);
+
+                        card.append(
+                            heading,
+                            details,
+                            audio,
+                            actions
+                        );
+
                         list.append(card);
                     }
+
                 } catch (error) {
-                    list.textContent = `Não foi possível carregar os áudios salvos: ${error instanceof Error ? error.message : String(error)}`;
+                    list.textContent =
+                        `Não foi possível carregar os áudios salvos: ${
+                            error instanceof Error ? error.message : String(error)
+                        }`;
                 }
             }
 

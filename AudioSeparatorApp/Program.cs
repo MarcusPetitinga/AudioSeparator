@@ -34,6 +34,12 @@ builder.Services.AddControllersWithViews();
 builder.Services.AddScoped<AudioSeparatorApp.Services.AudioSeparationService>();
 builder.Services.AddScoped<AudioSeparatorApp.Services.AudioAnalysisService>();
 builder.Services.AddSingleton<AudioSeparatorApp.Services.AudioSettingsStore>();
+builder.Services.AddHttpClient<AudioSeparatorApp.Services.LrclibLyricsService>(client =>
+{
+    client.BaseAddress = new Uri("https://lrclib.net/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AudioSeparatorApp/1.0");
+});
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())
