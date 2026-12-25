@@ -827,8 +827,13 @@ namespace AudioSeparatorApp.Controllers
                 model.Segments.Add(new AudioEditSegmentInput
                 {
                     ExistingFileName = source,
+                    SegmentName = "Trecho 1",
                     StartTime = "00:00:00",
-                    EndTime = "00:05:00"
+                    EndTime = "00:05:00",
+                    TimelineStartTime = "00:00:00",
+                    TrackNumber = 1,
+                    VolumePercent = 100,
+                    IsSilenced = false
                 });
 
                 ViewBag.SourceUrl = Url.Action(

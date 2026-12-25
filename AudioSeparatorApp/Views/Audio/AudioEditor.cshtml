@@ -1,16 +1,32 @@
 
+@model AudioEditorPageModel
 @using AudioSeparatorApp.Models
+
 @{
     ViewData["Title"] = "Editor de áudio";
+
     var resultUrl = ViewBag.ResultUrl as string;
     var resultId = ViewBag.ResultId as string;
-    var segments = ViewBag.Segments as List<AudioEditSegmentInput> ?? new List<AudioEditSegmentInput>();
+    var sourceUrl = ViewBag.SourceUrl as string;
+
+    var segments = Model?.Segments ?? new List<AudioEditSegmentInput>();
+    var trackNames = Model?.TrackNames ?? new List<string>();
+
     const int maxSegments = 100;
     const int maxTracks = 20;
+
+    while (trackNames.Count < maxTracks)
+    {
+        trackNames.Add($"Faixa {trackNames.Count + 1}");
+    }
+
+    if (trackNames.Count > maxTracks)
+    {
+        trackNames = trackNames.Take(maxTracks).ToList();
+    }
 }
 
 <style>
-    /* Todos os títulos do editor em branco */
     h2,
     h3,
     h4,
@@ -18,7 +34,6 @@
         color: #fff !important;
     }
 
-    /* Títulos dos cartões e trechos */
     .segment-card h3,
     #mixPreview h3,
     #audioLibraryTitle,
@@ -26,16 +41,26 @@
         color: #fff !important;
     }
 
-    /* Garante a cor dos títulos criados pelo JavaScript */
     #segments .segment-card h3 {
         color: #fff !important;
     }
 
-    /* Textos dos cartões */
     .segment-card,
     #mixPreview,
     #audioLibraryModal .modal-content {
         color: #f1f1f1;
+    }
+
+    .track-name-card {
+        min-width: 180px;
+    }
+
+    .track-name-card label {
+        color: #f1f1f1;
+    }
+
+    .segment-name {
+        font-weight: 600;
     }
 </style>
 
@@ -45,6 +70,7 @@
     <strong>Como editar:</strong>
     <ol class="mb-0 mt-1">
         <li>Adicione um arquivo ou escolha um áudio salvo.</li>
+        <li>Defina um nome para cada trecho e para cada faixa.</li>
         <li>Arraste na onda para escolher o trecho; use Ouvir para conferir.</li>
         <li>Ajuste volume e posição/faixa. Clique em Gerar mixagem para ouvir o resultado completo antes de baixar.</li>
         <li>Use as 20 faixas para sobrepor diferentes músicas e trechos.</li>
@@ -68,8 +94,39 @@
     </section>
 }
 
-<form asp-action="AudioEditor" method="post" enctype="multipart/form-data" id="audioEditorForm">
+<form asp-action="AudioEditor"
+      method="post"
+      enctype="multipart/form-data"
+      id="audioEditorForm">
+
     @Html.AntiForgeryToken()
+
+    <div class="card bg-dark border-secondary p-3 mb-3">
+        <h3 class="h5 mb-3">Nomes das faixas</h3>
+
+        <p class="small text-secondary">
+            Personalize o nome de cada faixa. Alterar o nome de uma faixa não altera os nomes dos trechos que estão nela.
+        </p>
+
+        <div class="row g-2" id="trackNames">
+            @for (var index = 0; index < maxTracks; index++)
+            {
+                <div class="col-6 col-md-4 col-lg-3 track-name-card">
+                    <label class="form-label" for="track-name-@index">
+                        Faixa @(index + 1)
+                    </label>
+
+                    <input type="text"
+                           id="track-name-@index"
+                           name="TrackNames[@index]"
+                           value="@trackNames[index]"
+                           class="form-control track-name"
+                           maxlength="60"
+                           data-track-number="@(index + 1)" />
+                </div>
+            }
+        </div>
+    </div>
 
     <div class="card bg-dark border-secondary p-3 mb-3">
         <label for="projectTimeline" class="form-label">
@@ -92,7 +149,7 @@
             Arraste um clipe horizontalmente para mudar sua posição na mixagem
             ou verticalmente para mudar de faixa.
             Clipes amarelos serão exportados em silêncio.
-            Para uma montagem simples, deixe todos na Faixa 1.
+            Para uma montagem simples, deixe todos na mesma faixa.
         </div>
     </div>
 
@@ -104,11 +161,15 @@
                 ? segments[index]
                 : new AudioEditSegmentInput();
 
+            var segmentName = string.IsNullOrWhiteSpace(segment.SegmentName)
+                ? $"Trecho {index + 1}"
+                : segment.SegmentName;
+
             <div class="card bg-dark border-secondary segment-card p-3"
                  data-silenced="@segment.IsSilenced.ToString().ToLowerInvariant()">
 
                 <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                    <h3 class="h5 mb-0">Trecho @(index + 1)</h3>
+                    <h3 class="h5 mb-0">@segmentName</h3>
 
                     <div class="d-flex gap-2 flex-wrap">
                         <button type="button"
@@ -134,6 +195,17 @@
                             Remover trecho
                         </button>
                     </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Nome deste trecho</label>
+
+                    <input type="text"
+                           name="Segments[@index].SegmentName"
+                           value="@segmentName"
+                           class="form-control segment-name"
+                           maxlength="100"
+                           placeholder="Ex.: Introdução, Refrão, Solo..." />
                 </div>
 
                 <input type="hidden"
@@ -205,7 +277,7 @@
                 <audio class="segment-preview w-100 mb-3"
                        controls
                        preload="metadata"
-                       src="@(index == 0 ? ViewBag.SourceUrl : null)">
+                       src="@(index == 0 ? sourceUrl : null)">
                 </audio>
 
                 <div class="mb-3">
@@ -268,7 +340,7 @@
                             {
                                 <option value="@trackNumber"
                                         selected="@(segment.TrackNumber == trackNumber)">
-                                    Faixa @trackNumber
+                                    @trackNames[trackNumber - 1]
                                 </option>
                             }
                         </select>
@@ -384,6 +456,15 @@
             </div>
         </div>
 
+        <div class="mb-3">
+            <label class="form-label">Nome deste trecho</label>
+
+            <input type="text"
+                   class="form-control segment-name"
+                   maxlength="100"
+                   placeholder="Ex.: Introdução, Refrão, Solo..." />
+        </div>
+
         <input type="hidden" class="existing-file" />
         <input type="hidden" class="silenced-input" value="false" />
 
@@ -449,7 +530,6 @@
             </label>
 
             <input type="range"
-                   name="Segments[0].VolumePercent"
                    min="0"
                    max="100"
                    step="5"
@@ -494,8 +574,9 @@
                 <select class="form-select track-number">
                     @for (var trackNumber = 1; trackNumber <= maxTracks; trackNumber++)
                     {
-                        <option value="@trackNumber" selected="@(trackNumber == 1)">
-                            Faixa @trackNumber
+                        <option value="@trackNumber"
+                                selected="@(trackNumber == 1)">
+                            @trackNames[trackNumber - 1]
                         </option>
                     }
                 </select>
