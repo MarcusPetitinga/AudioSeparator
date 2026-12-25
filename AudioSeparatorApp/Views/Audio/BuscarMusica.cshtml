@@ -1,4 +1,4 @@
-﻿@{
+﻿@* @{
     ViewBag.Title = "Buscar Música";
     Layout = "~/Views/Shared/_Layout.cshtml";
 }
@@ -105,4 +105,319 @@
             loadPreviousSearches();
         })();
     </script>
+}
+ *@
+
+      
+@{
+    ViewBag.Title = "Buscar Música";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+<h2 class="mb-3">🎵 Buscar Música</h2>
+
+<!-- Barra de status -->
+<div id="statusBarContainer"
+     class="progress"
+     style="display:none; height:25px; margin-bottom:15px;">
+
+    <div id="statusBar"
+         class="progress-bar progress-bar-striped progress-bar-animated bg-info"
+         role="progressbar"
+         style="width:100%">
+
+        ⏳ Separando faixas, aguarde...
+
+    </div>
+</div>
+
+<form id="formBuscarMusica"
+      asp-action="BuscarMusica"
+      method="post"
+      onsubmit="mostrarBarra()">
+
+    <div class="form-group mb-3">
+        <label for="musica">Nome da Música</label>
+
+        <input type="text"
+               name="musica"
+               id="musica"
+               class="form-control"
+               required />
+    </div>
+
+    <div class="form-group mb-3">
+        <label for="artista">Artista</label>
+
+        <input type="text"
+               name="artista"
+               id="artista"
+               class="form-control"
+               required />
+    </div>
+
+    <button type="submit" class="btn btn-primary w-100">
+        🎶 Buscar e Processar
+    </button>
+
+</form>
+
+<a href="@Url.Action("Upload", "Audio")"
+   class="btn btn-secondary mt-3 w-100">
+
+    📂 Importar áudio manualmente
+
+</a>
+
+<hr class="my-4" />
+
+<!-- Pesquisas anteriores recolhíveis -->
+<section class="mt-3">
+
+    <button class="btn btn-outline-secondary w-100 text-start d-flex justify-content-between align-items-center"
+            type="button"
+            data-bs-toggle="collapse"
+            data-bs-target="#previousSearchesCollapse"
+            aria-expanded="false"
+            aria-controls="previousSearchesCollapse">
+
+        <span>
+            📚 Pesquisas anteriores
+
+            <span id="previousSearchCount"
+                  class="badge bg-secondary ms-1">0</span>
+        </span>
+
+        <span id="previousSearchArrow">▼</span>
+
+    </button>
+
+    <div class="collapse mt-3" id="previousSearchesCollapse">
+
+        <p class="text-secondary">
+            Selecione uma música já pesquisada para separar as faixas
+            novamente, sem baixar o áudio outra vez.
+        </p>
+
+        <!-- Campo de busca -->
+        <div class="input-group mb-3">
+
+            <span class="input-group-text">🔎</span>
+
+            <input type="search"
+                   id="previousSearchFilter"
+                   class="form-control"
+                   placeholder="Buscar música ou artista..."
+                   autocomplete="off" />
+
+        </div>
+
+        <!-- Lista -->
+        <div id="previousSearchList"
+             class="d-grid gap-2"
+             role="list"
+             aria-live="polite"
+             data-library-url="@Url.Action("AudioLibrary", "Audio")">
+
+            Carregando pesquisas salvas...
+
+        </div>
+
+    </div>
+
+</section>
+
+<form id="reuseSearchForm"
+      asp-action="ReprocessLibraryAudio"
+      method="post"
+      onsubmit="mostrarBarra()"
+      class="d-none">
+
+    <input type="hidden" name="fileName" />
+
+    <button id="reuseSearchSubmit" type="submit">
+        Reprocessar
+    </button>
+
+</form>
+
+@section Scripts {
+
+<script>
+
+    function mostrarBarra() {
+
+        const barContainer = document.getElementById('statusBarContainer');
+        const bar = document.getElementById('statusBar');
+
+        if (!barContainer || !bar) return;
+
+        bar.classList.remove('bg-success', 'bg-danger');
+
+        bar.classList.add(
+            'bg-info',
+            'progress-bar-striped',
+            'progress-bar-animated'
+        );
+
+        bar.innerText = '⏳ Separando faixas, aguarde...';
+
+        barContainer.style.display = 'block';
+    }
+
+    (() => {
+
+        const list = document.getElementById('previousSearchList');
+        const filter = document.getElementById('previousSearchFilter');
+        const count = document.getElementById('previousSearchCount');
+
+        const fileNameInput = document.querySelector(
+            '#reuseSearchForm input[name="fileName"]'
+        );
+
+        const submitButton = document.getElementById('reuseSearchSubmit');
+
+        const collapse = document.getElementById(
+            'previousSearchesCollapse'
+        );
+
+        const arrow = document.getElementById('previousSearchArrow');
+
+        const libraryUrl = list.dataset.libraryUrl;
+
+        let allSearches = [];
+
+        // Atualiza a seta da seção recolhível
+        collapse.addEventListener('show.bs.collapse', () => {
+            arrow.textContent = '▲';
+        });
+
+        collapse.addEventListener('hide.bs.collapse', () => {
+            arrow.textContent = '▼';
+        });
+
+        // Renderiza as pesquisas
+        function renderSearches(searchTerm = '') {
+
+            list.replaceChildren();
+
+            const term = searchTerm.trim().toLocaleLowerCase('pt-BR');
+
+            const filtered = allSearches.filter(entry => {
+
+                const name = (entry.name || '').toLocaleLowerCase('pt-BR');
+
+                return name.includes(term);
+            });
+
+            if (filtered.length === 0) {
+
+                list.textContent = term
+                    ? 'Nenhuma pesquisa encontrada.'
+                    : 'Ainda não há pesquisas salvas. Faça uma busca para começar.';
+
+                return;
+            }
+
+            for (const entry of filtered) {
+
+                const item = document.createElement('div');
+
+                item.className = 'card bg-dark border-secondary p-3';
+                item.setAttribute('role', 'listitem');
+
+                const title = document.createElement('strong');
+
+                // TÍTULO DAS MÚSICAS EM BRANCO
+                title.className = 'mb-2 text-white';
+
+                title.textContent = entry.name;
+
+                const audio = document.createElement('audio');
+
+                audio.controls = true;
+                audio.preload = 'none';
+                audio.className = 'w-100 mb-2';
+                audio.src = entry.url;
+
+                const select = document.createElement('button');
+
+                select.type = 'button';
+
+                select.className = 'btn btn-outline-info align-self-start';
+
+                select.textContent = '🎵 Selecionar e separar faixas';
+
+                select.addEventListener('click', () => {
+
+                    fileNameInput.value = entry.fileName;
+
+                    submitButton.click();
+
+                });
+
+                item.append(title, audio, select);
+
+                list.append(item);
+            }
+        }
+
+        // Carrega o histórico
+        async function loadPreviousSearches() {
+
+            try {
+
+                const response = await fetch(libraryUrl, {
+                    headers: {
+                        Accept: 'application/json'
+                    }
+                });
+
+                if (!response.ok) {
+
+                    throw new Error(
+                        `Erro ao carregar pesquisas (${response.status}).`
+                    );
+                }
+
+                const entries = await response.json();
+
+                allSearches = entries.filter(
+                    entry => entry.kind === 'Pesquisa'
+                );
+
+                count.textContent = allSearches.length;
+
+                renderSearches();
+
+            } catch (error) {
+
+                list.textContent =
+                    'Não foi possível carregar as pesquisas salvas: ' +
+                    (error instanceof Error ? error.message : String(error));
+
+            }
+        }
+
+        // Pesquisa dinâmica por nome da música ou artista
+        filter.addEventListener('input', () => {
+
+            renderSearches(filter.value);
+
+        });
+
+        if (!libraryUrl) {
+
+            list.textContent =
+                'Não foi possível abrir as pesquisas salvas nesta tela.';
+
+            return;
+        }
+
+        loadPreviousSearches();
+
+    })();
+
+</script>
+
 }

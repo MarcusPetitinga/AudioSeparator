@@ -1,4 +1,4 @@
-@model AudioSeparatorApp.Services.AudioAnalysisResult
+@* @model AudioSeparatorApp.Services.AudioAnalysisResult
 @{
     ViewData["Title"] = "Gerar letra e acordes pelo áudio";
     var sourceFileName = ViewBag.SourceFileName as string;
@@ -109,5 +109,333 @@
         });
         document.getElementById('printChordSheet')?.addEventListener('click', () => window.print());
     </script>
+    <script src="~/js/saved-search-chord-picker.js" asp-append-version="true"></script>
+}
+ *@
+ 
+@model AudioSeparatorApp.Services.AudioAnalysisResult
+
+@{
+    ViewData["Title"] = "Gerar letra e acordes pelo áudio";
+
+    var sourceFileName = ViewBag.SourceFileName as string;
+    var sourceUrl = ViewBag.SourceUrl as string;
+    var musica = ViewBag.Musica as string ?? string.Empty;
+    var artista = ViewBag.Artista as string ?? string.Empty;
+    var lyricsProvider = ViewBag.LyricsProvider as string ?? "cifraclub";
+    var lyricsSearchUrl = ViewBag.LyricsSearchUrl as string;
+}
+
+<style>
+    .analysis-accordion {
+        background: #212529;
+        border: 1px solid #495057;
+        border-radius: 8px;
+        margin-bottom: 16px;
+        overflow: hidden;
+    }
+
+    .analysis-accordion summary {
+        cursor: pointer;
+        padding: 14px 16px;
+        color: #fff;
+        font-weight: 600;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .analysis-accordion summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .analysis-accordion summary::after {
+        content: "+";
+        font-size: 22px;
+        color: #0dcaf0;
+        line-height: 1;
+    }
+
+    .analysis-accordion[open] summary::after {
+        content: "−";
+    }
+
+    .analysis-accordion summary:hover {
+        background: #343a40;
+    }
+
+    .analysis-accordion-content {
+        padding: 16px;
+        border-top: 1px solid #495057;
+        color: #f1f1f1;
+    }
+
+    #lyricsContent {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: #1e1e1e;
+        color: #f1f1f1;
+        min-height: 12rem;
+        margin: 0;
+    }
+
+    #chordSheet {
+        display: block;
+        width: 100%;
+        min-height: 200px;
+        overflow: hidden;
+        resize: none;
+        white-space: pre;
+        font-family: Consolas, monospace;
+        line-height: 1.5;
+        box-sizing: border-box;
+    }
+
+    #savedSearchAudioList strong,
+    #savedSearchAudioList .music-title,
+    #savedSearchAudioList .audio-title {
+        color: #fff !important;
+    }
+</style>
+
+<h2 class="mb-3">Gerar letra e acordes pelo áudio</h2>
+
+<p>
+    Ao abrir esta tela a partir de uma música pesquisada, o áudio é analisado localmente automaticamente.
+    Você também pode selecionar outra pesquisa salva ou carregar um arquivo.
+    Depois da transcrição, abra a busca oficial configurada para comparar e corrigir a letra no editor.
+    Provedor: <a asp-action="Settings">configurações</a>.
+</p>
+
+@if (!string.IsNullOrWhiteSpace(sourceUrl))
+{
+    <section class="mb-3">
+        <h3>Áudio pesquisado</h3>
+        <audio controls preload="metadata" class="w-100" src="@sourceUrl"></audio>
+    </section>
+}
+
+<section class="card bg-dark border-secondary p-3 mb-4">
+    <h3 class="h5">Usar outro áudio pesquisado</h3>
+
+    <p class="text-secondary">
+        Selecione uma pesquisa salva para gerar a cifra local a partir daquele áudio.
+    </p>
+
+    <div id="savedSearchAudioList"
+         class="d-grid gap-2"
+         role="list"
+         aria-live="polite"
+         data-library-url="@Url.Action("AudioLibrary", "Audio")"
+         data-chord-url="@Url.Action("GerarCifra", "Audio")">
+        Carregando pesquisas salvas...
+    </div>
+</section>
+
+<form asp-action="GerarCifra"
+      asp-controller="Audio"
+      method="post"
+      enctype="multipart/form-data"
+      class="mb-4">
+
+    <input type="hidden" name="source" value="@sourceFileName" />
+
+    <div class="row g-2 mb-3">
+        <div class="col-12 col-md-6">
+            <label for="musica" class="form-label">Nome da música</label>
+            <input id="musica"
+                   name="musica"
+                   class="form-control"
+                   value="@musica"
+                   autocomplete="off" />
+        </div>
+
+        <div class="col-12 col-md-6">
+            <label for="artista" class="form-label">Artista</label>
+            <input id="artista"
+                   name="artista"
+                   class="form-control"
+                   value="@artista"
+                   autocomplete="off" />
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label for="audioFile" class="form-label">
+            @(string.IsNullOrWhiteSpace(sourceFileName)
+                ? "Escolha um áudio"
+                : "Ou substitua pelo arquivo local")
+            (máximo de 2 GB e 30 minutos para análise):
+        </label>
+
+        <input type="file"
+               name="file"
+               id="audioFile"
+               accept="audio/*,video/mp4,video/webm,video/x-matroska"
+               class="form-control" />
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+        @(string.IsNullOrWhiteSpace(sourceFileName)
+            ? "Analisar áudio e gerar letra e acordes"
+            : "Analisar áudio pesquisado")
+    </button>
+</form>
+
+@if (Model is not null)
+{
+    <div class="alert alert-info">
+        Processamento feito neste computador; o arquivo não foi enviado a um serviço externo.
+    </div>
+
+    <div class="row g-4">
+
+        <section class="col-12 col-lg-7">
+            <details class="analysis-accordion">
+                <summary>Letra reconhecida localmente</summary>
+
+                <div class="analysis-accordion-content">
+                    <pre id="lyricsContent" class="p-3 rounded">@(string.IsNullOrWhiteSpace(Model.Lyrics)
+                        ? "Não foi possível reconhecer palavras neste áudio."
+                        : Model.Lyrics)</pre>
+                </div>
+            </details>
+        </section>
+
+        @if (!string.IsNullOrWhiteSpace(lyricsSearchUrl))
+        {
+            <section class="col-12">
+                <details class="analysis-accordion">
+                    <summary>Conferir a letra na internet</summary>
+
+                    <div class="analysis-accordion-content">
+                        <p>
+                            A página oficial abre em outra aba. Compare com a transcrição e corrija as palavras
+                            no campo da cifra abaixo; o conteúdo do site não é copiado automaticamente.
+                        </p>
+
+                        <a class="btn btn-outline-info mb-3"
+                           href="@lyricsSearchUrl"
+                           target="_blank"
+                           rel="noopener noreferrer">
+                            Abrir busca no @(lyricsProvider == "vagalume" ? "Vagalume" : "Cifra Club")
+                        </a>
+
+                        @if (lyricsProvider == "cifraclub")
+                        {
+                            <iframe src="@lyricsSearchUrl"
+                                    title="Busca de letra e cifra no Cifra Club"
+                                    loading="lazy"
+                                    referrerpolicy="strict-origin-when-cross-origin"
+                                    style="width:100%; min-height:520px; border:1px solid #444; border-radius:8px; background:#fff">
+                            </iframe>
+                        }
+                    </div>
+                </details>
+            </section>
+        }
+
+        <section class="col-12" id="printableChordSheet">
+            <h3>Cifra automática — acordes posicionados sobre a letra</h3>
+
+            <label for="chordSheet" class="form-label">
+                Depois de comparar com a busca oficial, corrija manualmente a letra e revise os acordes.
+                O alinhamento dos acordes é mantido no texto que você editar.
+            </label>
+
+            <textarea id="chordSheet"
+                      class="form-control"
+                      rows="1"
+                      spellcheck="true">@Model.ChordSheet</textarea>
+
+            <button type="button"
+                    id="downloadChordSheet"
+                    class="btn btn-success mt-2">
+                Baixar cifra editada (.txt)
+            </button>
+
+            <button type="button"
+                    id="printChordSheet"
+                    class="btn btn-outline-info mt-2">
+                Imprimir cifra
+            </button>
+        </section>
+
+        <section class="col-12 col-lg-5">
+            <details class="analysis-accordion">
+                <summary>Acordes estimados (aproximadamente a cada 2 segundos)</summary>
+
+                <div class="analysis-accordion-content">
+                    @if (Model.Chords.Count == 0)
+                    {
+                        <p>Nenhum acorde pôde ser estimado.</p>
+                    }
+                    else
+                    {
+                        <ol class="list-group list-group-numbered">
+                            @foreach (var chord in Model.Chords)
+                            {
+                                <li class="list-group-item bg-dark text-light border-secondary">
+                                    <time>@chord.Time.ToString(@"mm\:ss")</time> —
+                                    <strong>@chord.Chord</strong>
+                                </li>
+                            }
+                        </ol>
+                    }
+                </div>
+            </details>
+        </section>
+
+    </div>
+}
+
+@section Scripts {
+    <script>
+        // Ajusta a altura da cifra para exibir todo o conteúdo.
+        const chordSheet = document.getElementById('chordSheet');
+
+        function resizeChordSheet() {
+            if (!chordSheet) return;
+
+            chordSheet.style.height = 'auto';
+            chordSheet.style.height = chordSheet.scrollHeight + 'px';
+        }
+
+        if (chordSheet) {
+            resizeChordSheet();
+
+            chordSheet.addEventListener('input', resizeChordSheet);
+
+            window.addEventListener('load', resizeChordSheet);
+
+            window.addEventListener('resize', resizeChordSheet);
+        }
+
+        // Baixar cifra editada.
+        document.getElementById('downloadChordSheet')?.addEventListener('click', () => {
+            const textarea = document.getElementById('chordSheet');
+
+            if (!(textarea instanceof HTMLTextAreaElement)) return;
+
+            const text = textarea.value;
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'cifra-editada.txt';
+            link.click();
+
+            URL.revokeObjectURL(url);
+        });
+
+        // Imprimir cifra.
+        document.getElementById('printChordSheet')?.addEventListener('click', () => {
+            window.print();
+        });
+    </script>
+
     <script src="~/js/saved-search-chord-picker.js" asp-append-version="true"></script>
 }
